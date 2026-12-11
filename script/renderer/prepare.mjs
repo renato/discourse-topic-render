@@ -1,6 +1,6 @@
 import { captureRoute } from "./capture-route.mjs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -8,8 +8,8 @@ import { parseHTML } from "linkedom";
 import { build, transform } from "esbuild";
 import { init, parse } from "es-module-lexer";
 
-const [input, documentURL, output, dist, flag] = process.argv.slice(2);
-if (!dist || (flag && flag !== "--offline"))
+const [input, documentURL, output, dist] = process.argv.slice(2);
+if (!dist)
   throw new Error(
     "Expected HTML file, canonical document URL, output file, and matching Discourse frontend dist directory"
   );
@@ -39,12 +39,7 @@ const config = {
   core_preloads: links.filter(link => localFiles.has(urlOf(link))),
   viewports: JSON.parse(await readFile(join(here, "viewports.json"), "utf8")),
 };
-const inputs = join(dirname(output), "site-assets");
-const lockPath = join(inputs, "assets.json");
-const offline = flag === "--offline";
-await mkdir(inputs, { recursive: true });
-const fingerprints = offline ? JSON.parse(await readFile(lockPath, "utf8")) : {};
-const digest = body => createHash("sha256").update(body).digest("hex");
+const responses = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const modules = new Set(localFiles.keys());
 const classics = new Set();
 for (const el of document.querySelectorAll("script[src]")) {
@@ -71,20 +66,12 @@ async function source(url) {
   if (localFiles.has(url)) {
     return readFile(join(dist, localFiles.get(url)), "utf8");
   }
-  if (offline) {
-    const hash = fingerprints[url];
-    if (!hash || !/^[0-9a-f]{64}$/.test(hash)) throw new Error("Missing asset: " + url);
-    const body = await readFile(join(inputs, hash));
-    if (digest(body) !== hash) throw new Error("Asset fingerprint mismatch: " + url);
-    return body.toString("utf8");
-  }
-  const response = await fetch(url, { redirect: "error" });
-  if (!response.ok) throw new Error("Asset unavailable: " + url);
-  const body = Buffer.from(await response.arrayBuffer());
-  const hash = digest(body);
-  await writeFile(join(inputs, hash), body);
-  fingerprints[url] = hash;
-  return body.toString("utf8");
+  if (parsed.protocol === "data:") return (await fetch(url)).text();
+  // Rails serves the installed site's compiled plugin, theme, and locale assets locally.
+  process.stdout.write(JSON.stringify(url) + "\n");
+  const response = await responses.next();
+  if (response.done) throw new Error("Missing asset: " + url);
+  return JSON.parse(response.value);
 }
 const shims = await build({
   stdin: {
@@ -149,4 +136,4 @@ chunks.push(captureRoute.toString());
 chunks.push(await readFile(join(here, "dom-runtime.js"), "utf8"));
 await writeFile(output, chunks.join("\n"));
 await writeFile(join(dirname(output), "config.json"), JSON.stringify(config));
-if (!offline) await writeFile(lockPath, JSON.stringify(fingerprints, null, 2));
+process.stdin.destroy();
