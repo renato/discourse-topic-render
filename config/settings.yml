@@ -1,3 +1,7 @@
 plugins:
   topic_render_enabled:
     default: false
+  public_preview_revalidate_seconds:
+    default: 30
+    min: 1
+    max: 604800

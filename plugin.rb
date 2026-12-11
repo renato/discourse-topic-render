@@ -6,5 +6,12 @@
 # authors: Compara Jogos
 
 enabled_site_setting :topic_render_enabled
+register_asset "stylesheets/preview.scss"
 
 require_relative "lib/discourse_topic_render/cache"
+require_relative "lib/discourse_topic_render/integration"
+
+after_initialize do
+  require_relative "app/jobs/regular/build_topic_render"
+  Middleware::AnonymousCache::Helper.prepend(DiscourseTopicRender::Integration)
+end
