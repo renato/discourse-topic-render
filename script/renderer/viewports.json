@@ -1,0 +1,15 @@
+{
+  "mobile": null,
+  "desktop": {
+    "width": 1365,
+    "height": 900,
+    "pixelRatio": 1,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36",
+    "queries": [
+      "(pointer: fine)",
+      "(any-pointer: fine)",
+      "(hover: hover)",
+      "(any-hover: hover)"
+    ]
+  }
+}

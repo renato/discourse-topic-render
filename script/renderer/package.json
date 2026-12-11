@@ -1,0 +1,12 @@
+{
+  "name": "discourse-topic-render-build",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "buffer": "5.7.1",
+    "core-js": "3.51.0",
+    "es-module-lexer": "2.3.2",
+    "esbuild": "0.25.12",
+    "linkedom": "0.18.15"
+  }
+}
