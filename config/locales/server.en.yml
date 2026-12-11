@@ -1,4 +1,5 @@
 en:
   site_settings:
     topic_render_enabled: "Serve pre-rendered public pages to anonymous visitors."
+    topic_render_member_preview: "Experimentally show a public page preview inside the authorized member document."
     public_preview_revalidate_seconds: "After this many seconds, the next eligible visit can refresh the cached public page in the background. Applies to topic lists and individual topics."

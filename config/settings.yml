@@ -1,6 +1,9 @@
 plugins:
   topic_render_enabled:
     default: false
+  topic_render_member_preview:
+    default: false
+    hidden: true
   public_preview_revalidate_seconds:
     default: 30
     min: 1
