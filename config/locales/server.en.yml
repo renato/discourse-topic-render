@@ -1,1 +1,3 @@
 en:
+  site_settings:
+    topic_render_enabled: "Serve pre-rendered public pages to anonymous visitors."
