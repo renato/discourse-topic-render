@@ -17,7 +17,7 @@ class DiscourseTopicRender::Renderer
     ctx = MiniRacer::Context.new(snapshot: @snapshot, timeout: DEADLINE * 1000)
     ctx.call("initializeDOMRuntime")
     ctx.call("boot", html, Discourse.base_url + route, VIEWPORTS.fetch(device))
-    until ctx.call("tick")
+    until ctx.call("tick", route)
       raise "render deadline" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
       sleep 0.001
     end

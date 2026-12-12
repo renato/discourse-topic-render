@@ -129,6 +129,17 @@ RSpec.describe "Topic render previews", type: :request do
     expect(page.at_css("[data-discourse-route-preview]")).to be_nil
   end
 
+  it "only schedules renders for pages whose data the page preloads" do
+    expect_not_enqueued_with(job: :build_topic_render) do
+      get "/u/#{member.username}", headers: headers
+    end
+    expect(response.headers["X-Topic-Render"]).to be_nil
+
+    expect_enqueued_with(job: :build_topic_render, args: { route: "/categories" }) do
+      get "/categories", headers: headers
+    end
+  end
+
   it "does not schedule renders for members" do
     SiteSetting.topic_render_member_preview = true
     sign_in(member)

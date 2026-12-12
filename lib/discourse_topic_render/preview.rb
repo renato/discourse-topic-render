@@ -4,6 +4,8 @@ module DiscourseTopicRender
   # A saved route preview shown inside the page Discourse renders for this request.
   class Preview
     ENV_KEY = "discourse_topic_render.preview"
+    # Pages the app renders from preloaded data, without waiting on the network.
+    ACTIONS = %w[topics#show categories#index tags#show].freeze
     FORWARDED_HEADERS = %w[HTTP_ACCEPT HTTP_USER_AGENT HTTP_ACCEPT_LANGUAGE].freeze
     VARIANT_COOKIES = %w[
       locale
@@ -52,7 +54,11 @@ module DiscourseTopicRender
         !request.env[DiscourseTopicRender::SKIP_ENV] &&
         (controller.current_user.nil? || SiteSetting.topic_render_member_preview) &&
         controller.response.status == 200 && request.get? && !request.xhr? &&
-        request.format.html? && request.query_string.empty?
+        request.format.html? && request.query_string.empty? &&
+        (
+          controller.controller_name == "list" ||
+            ACTIONS.include?("#{controller.controller_name}##{controller.action_name}")
+        )
     end
 
     def self.schedule(env, helper, route, variant)

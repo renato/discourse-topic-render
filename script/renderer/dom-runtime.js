@@ -41,8 +41,9 @@ Object.assign(globalThis, {
     error() {},
   },
 });
-// Runs due timers and reports whether the route has rendered.
-function tick() {
+// Runs due timers and reports whether the route has rendered. One more turn after
+// it renders lets the work the first page schedules run before the capture.
+function tick(route) {
   for (const [id, j] of [...jobs]) {
     if (!jobs.has(id) || j.at > Date.now()) continue;
     if (j.interval) j.at = Date.now() + j.interval;
@@ -50,11 +51,17 @@ function tick() {
     j.fn(...j.args);
   }
   if (error) throw Error(error);
-  return bootComplete && completedRoute;
+  const rendered =
+    bootComplete &&
+    window.Discourse.lookup("service:router").currentURL === route &&
+    !!document.getElementById("main").firstElementChild;
+  const ready = rendered && settled;
+  settled = rendered;
+  return ready;
 }
 let bootComplete = false,
   error = null,
-  completedRoute = null;
+  settled = false;
 function record(e) {
   error = String(e?.stack || e);
 }
@@ -90,12 +97,6 @@ function boot(html, url, viewport) {
   doc.addEventListener("discourse-error", (event) =>
     record(event.detail?.error ?? "theme initialization failed")
   );
-  globalThis.discourseSerializeRoute = true;
-  doc
-    .querySelector("#main")
-    .addEventListener("discourse:route-rendered", () => {
-      completedRoute = true;
-    });
   Object.assign(w, dom, {
     document: doc,
     navigator: {
