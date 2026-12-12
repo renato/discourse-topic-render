@@ -78,7 +78,6 @@ RSpec.describe "Topic render previews", type: :request do
     end
 
     it "shows the member their own page around the anonymous preview" do
-      SiteSetting.topic_render_member_preview = true
       member.user_option.update!(homepage_id: 5)
       sign_in(member)
 
@@ -90,15 +89,7 @@ RSpec.describe "Topic render previews", type: :request do
       expect(JSON.parse(data.fetch("currentUser")).fetch("id")).to eq(member.id)
     end
 
-    it "leaves member pages alone when member previews are off" do
-      sign_in(member)
-      get post.topic.relative_url, headers: headers
-      expect(page.at_css("[data-discourse-route-preview]")).to be_nil
-      expect(page.at_css("html")["class"].split).not_to include("has-sidebar-page")
-    end
-
     it "leaves error pages, query strings and JSON alone" do
-      SiteSetting.topic_render_member_preview = true
       post.topic.change_category_to_id(Fabricate(:private_category, group: Fabricate(:group)).id)
       sign_in(member)
       get post.topic.relative_url, headers: headers
@@ -141,7 +132,6 @@ RSpec.describe "Topic render previews", type: :request do
   end
 
   it "does not schedule renders for members" do
-    SiteSetting.topic_render_member_preview = true
     sign_in(member)
     expect_not_enqueued_with(job: :build_topic_render) do
       get post.topic.relative_url, headers: headers

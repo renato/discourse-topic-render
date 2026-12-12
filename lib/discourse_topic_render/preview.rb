@@ -51,10 +51,8 @@ module DiscourseTopicRender
     def self.eligible?(controller)
       request = controller.request
       DiscourseTopicRender.release && !SiteSetting.login_required &&
-        !request.env[DiscourseTopicRender::SKIP_ENV] &&
-        (controller.current_user.nil? || SiteSetting.topic_render_member_preview) &&
-        controller.response.status == 200 && request.get? && !request.xhr? &&
-        request.format.html? && request.query_string.empty? &&
+        !request.env[DiscourseTopicRender::SKIP_ENV] && controller.response.status == 200 &&
+        request.get? && !request.xhr? && request.format.html? && request.query_string.empty? &&
         (
           controller.controller_name == "list" ||
             ACTIONS.include?("#{controller.controller_name}##{controller.action_name}")
