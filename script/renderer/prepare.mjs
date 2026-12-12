@@ -35,8 +35,7 @@ if (urlOf(entry) !== urlOf(base + "/" + manifest.entrypoints.discourse)) {
 const sprite = document.querySelector("#data-discourse-setup").dataset
   .svgSpritePath;
 const config = {
-  handoff: "replace", scripts, links, sprite, entry, original_map: map, map,
-  core_preloads: links.filter(link => localFiles.has(urlOf(link))),
+  scripts, links, sprite, original_map: map,
   viewports: JSON.parse(await readFile(join(here, "viewports.json"), "utf8")),
 };
 const responses = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
@@ -44,9 +43,10 @@ const modules = new Set(localFiles.keys());
 const classics = new Set();
 for (const el of document.querySelectorAll("script[src]")) {
   const url = urlOf(el.getAttribute("src"));
+  const file = new URL(url).pathname.split("/").pop();
   if (
     !url.startsWith(origin + base + "/") ||
-    /browser-(detect|update)|analytics/.test(url)
+    /^(browser-detect|browser-update|google-universal-analytics|google-tag-manager)/.test(file)
   )
     continue;
   (el.type === "module" ? modules : classics).add(url);

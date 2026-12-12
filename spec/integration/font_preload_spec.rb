@@ -5,13 +5,18 @@ RSpec.describe "Body font preload", type: :request do
 
   it "includes one matching Inter hint in documents from different controllers" do
     SiteSetting.base_font = "inter"
-    href = UrlHelper.absolute("#{Discourse.base_path}/fonts/InterVariable-latin.woff2?v=#{DiscourseFonts::VERSION}")
+    href =
+      UrlHelper.absolute(
+        "#{Discourse.base_path}/fonts/InterVariable-latin.woff2?v=#{DiscourseFonts::VERSION}",
+      )
 
-    ["/latest", "/about"].each do |path|
+    %w[/latest /about].each do |path|
       get path, headers: { "ACCEPT" => "text/html" }
       expect(response).to have_http_status(:ok)
-      hints = Nokogiri::HTML5(response.body).css('head link[rel="preload"][as="font"]')
-      expect(hints.select { |link| link["href"] == href && link["crossorigin"] == "anonymous" }.size).to eq(1)
+      hints = Nokogiri.HTML5(response.body).css('head link[rel="preload"][as="font"]')
+      expect(
+        hints.select { |link| link["href"] == href && link["crossorigin"] == "anonymous" }.size,
+      ).to eq(1)
     end
   end
 
@@ -19,6 +24,6 @@ RSpec.describe "Body font preload", type: :request do
     SiteSetting.base_font = "system"
     get "/latest", headers: { "ACCEPT" => "text/html" }
     expect(response).to have_http_status(:ok)
-    expect(Nokogiri::HTML5(response.body).css('link[as="font"][href*="InterVariable"]')).to be_empty
+    expect(Nokogiri.HTML5(response.body).css('link[as="font"][href*="InterVariable"]')).to be_empty
   end
 end

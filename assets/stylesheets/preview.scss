@@ -1,3 +1,10 @@
+// The root keeps its layout while hidden, so the first route measures and scrolls as it will once shown.
+#main:has(~ [data-discourse-route-preview]) {
+  position: absolute;
+  inset-inline: 0;
+  visibility: hidden;
+}
+
 @media (scripting: none) {
   [data-discourse-route-preview] {
     display: none;

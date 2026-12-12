@@ -1,5 +1,16 @@
 {
-  "mobile": null,
+  "mobile": {
+    "width": 390,
+    "height": 844,
+    "pixelRatio": 2,
+    "userAgent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36",
+    "queries": [
+      "(pointer: coarse)",
+      "(any-pointer: coarse)",
+      "(hover: none)",
+      "(any-hover: none)"
+    ]
+  },
   "desktop": {
     "width": 1365,
     "height": 900,

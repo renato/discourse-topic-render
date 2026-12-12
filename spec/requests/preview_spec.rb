@@ -1,0 +1,140 @@
+# frozen_string_literal: true
+
+RSpec.describe "Topic render previews", type: :request do
+  fab!(:member, :user)
+  fab!(:post)
+
+  let(:headers) do
+    {
+      "HOST" => Discourse.current_hostname_with_port,
+      "HTTP_USER_AGENT" =>
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      "ACCEPT" => "text/html",
+    }
+  end
+  let(:variant) { "a" * 64 }
+  let(:entry) do
+    {
+      "fragment" => "<p>Saved C:\\0 ação</p>",
+      "html_classes" => ["has-sidebar-page"],
+      "body_classes" => %w[archetype-regular tag-"><b>],
+      "sprite" => %(<svg><symbol id="far-heart"></symbol></svg>),
+    }
+  end
+  let(:store) { DiscourseTopicRender::FileStore.new(@dir, ttl: 60, budget: 1.megabyte) }
+
+  around do |example|
+    Dir.mktmpdir do |dir|
+      @dir = dir
+      example.run
+    end
+  end
+
+  before do
+    SiteSetting.topic_render_enabled = true
+    allow(DiscourseTopicRender).to receive(:release).and_return("test")
+    allow(DiscourseTopicRender).to receive(:store).and_return(store)
+  end
+
+  def page
+    Nokogiri.HTML5(response.body)
+  end
+
+  context "with a saved preview" do
+    before do
+      allow(DiscourseTopicRender).to receive(:variant).and_return(variant)
+      store.write(variant, entry.to_json)
+    end
+
+    it "shows it after the application root of an anonymous page" do
+      get post.topic.relative_url, headers: headers
+
+      expect(response.headers["X-Topic-Render"]).to eq("hit")
+      preview = page.at_css("section#main + section[data-discourse-route-preview][inert]")
+      expect(preview.at_css("p").text).to eq("Saved C:\\0 ação")
+      expect(preview.at_css("div[hidden] symbol#far-heart")).to be_present
+      expect(page.at_css("html")["class"].split).to include("has-sidebar-page")
+      expect(page.at_css("body")["class"].split).to include("archetype-regular", 'tag-"><b>')
+      expect(preview["data-html-classes"]).to eq("has-sidebar-page")
+      expect(preview["data-body-classes"]).to eq('archetype-regular tag-"><b>')
+      expect(page.at_css("body b")).to be_nil
+    end
+
+    it "serves the page without a preview when the saved entry is malformed" do
+      store.write(variant, entry.except("sprite").to_json)
+      get post.topic.relative_url, headers: headers
+      expect(response.status).to eq(200)
+      expect(page.at_css("[data-discourse-route-preview]")).to be_nil
+    end
+
+    it "skips the splash screen" do
+      request =
+        ActionDispatch::Request.new(
+          DiscourseTopicRender::Preview::ENV_KEY => DiscourseTopicRender::Preview.new(entry),
+        )
+      controller = instance_double(ApplicationController, request: request)
+      expect(
+        DiscoursePluginRegistry.apply_modifier(:include_splash_screen, true, controller),
+      ).to eq(false)
+    end
+
+    it "shows the member their own page around the anonymous preview" do
+      SiteSetting.topic_render_member_preview = true
+      member.user_option.update!(homepage_id: 5)
+      sign_in(member)
+
+      get post.topic.relative_url, headers: headers
+
+      expect(page.at_css("section#main + [data-discourse-route-preview] p")).to be_present
+      expect(page.at_css('meta[name="discourse_current_homepage"]')["content"]).to eq("top")
+      data = JSON.parse(page.at_css("#data-preloaded").text)
+      expect(JSON.parse(data.fetch("currentUser")).fetch("id")).to eq(member.id)
+    end
+
+    it "leaves member pages alone when member previews are off" do
+      sign_in(member)
+      get post.topic.relative_url, headers: headers
+      expect(page.at_css("[data-discourse-route-preview]")).to be_nil
+      expect(page.at_css("html")["class"].split).not_to include("has-sidebar-page")
+    end
+
+    it "leaves error pages, query strings and JSON alone" do
+      SiteSetting.topic_render_member_preview = true
+      post.topic.change_category_to_id(Fabricate(:private_category, group: Fabricate(:group)).id)
+      sign_in(member)
+      get post.topic.relative_url, headers: headers
+      expect(response.status).to eq(404)
+      expect(response.body).not_to include("data-discourse-route-preview")
+
+      get "/latest?order=created", headers: headers
+      expect(response.body).not_to include("data-discourse-route-preview")
+
+      get "/latest.json"
+      expect(response.body).not_to include("data-discourse-route-preview")
+    end
+
+    it "refreshes a stale preview while showing it" do
+      File.utime(Time.now - 45, Time.now - 45, File.join(@dir, "#{variant}.render"))
+      expect_enqueued_with(job: :build_topic_render, args: { variant: variant }) do
+        get post.topic.relative_url, headers: headers
+      end
+      expect(response.headers["X-Topic-Render"]).to eq("hit")
+    end
+  end
+
+  it "schedules a render for an anonymous page without a preview" do
+    expect_enqueued_with(job: :build_topic_render, args: { route: post.topic.relative_url }) do
+      get post.topic.relative_url, headers: headers
+    end
+    expect(response.headers["X-Topic-Render"]).to eq("scheduled")
+    expect(page.at_css("[data-discourse-route-preview]")).to be_nil
+  end
+
+  it "does not schedule renders for members" do
+    SiteSetting.topic_render_member_preview = true
+    sign_in(member)
+    expect_not_enqueued_with(job: :build_topic_render) do
+      get post.topic.relative_url, headers: headers
+    end
+  end
+end

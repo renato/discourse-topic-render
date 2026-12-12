@@ -100,17 +100,15 @@ function boot(html, url, viewport) {
   Object.assign(w, dom, {
     document: doc,
     navigator: {
-      userAgent:
-        viewport?.userAgent ??
-        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36",
+      userAgent: viewport.userAgent,
     },
     location: new URL(url),
     MutationObserver: original.MutationObserver,
     localStorage: storage(),
     sessionStorage: storage(),
-    devicePixelRatio: viewport?.pixelRatio ?? 2,
-    innerWidth: viewport?.width ?? 390,
-    innerHeight: viewport?.height ?? 844,
+    devicePixelRatio: viewport.pixelRatio,
+    innerWidth: viewport.width,
+    innerHeight: viewport.height,
   });
   w.MessageChannel = class {
     constructor() {
@@ -180,9 +178,7 @@ function boot(html, url, viewport) {
   w.getComputedStyle = (e) => e.style;
   w.scrollTo = () => {};
   w.matchMedia = (q) => ({
-    matches: viewport
-      ? matchesViewport(q, viewport)
-      : /prefers-color-scheme: light|max-width: (?:[4-9]\d\d)/.test(q),
+    matches: matchesViewport(q, viewport),
     media: q,
     addListener() {},
     removeListener() {},
@@ -279,12 +275,12 @@ function boot(html, url, viewport) {
   Promise.resolve()
     .then(async () => {
       for (const el of scripts.filter((s) => s.src)) {
-        if (
-          /analytics|ga4|googletag|browser-update|browser-detect/i.test(el.src)
-        )
-          continue;
-        if (el.type === "module") load(el.src);
-        else (0, eval)(classics[el.src]);
+        // Only scripts the build bundled belong to the page render.
+        if (el.type === "module") {
+          if (factories[el.src]) load(el.src);
+        } else if (classics[el.src]) {
+          (0, eval)(classics[el.src]);
+        }
         await Promise.resolve();
       }
       doc.dispatchEvent(new w.Event("DOMContentLoaded"));

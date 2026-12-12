@@ -40,7 +40,7 @@ export function captureRoute(requestURL) {
   return {
     route: { name: router.currentRouteName, url: router.currentURL },
     html: root.innerHTML,
-    sprite: sprite?.outerHTML || "",
+    sprite: sprite?.innerHTML || "",
     build: setup.assetVersion,
     theme_id: Number(
       document.querySelector("meta[name=discourse_theme_id]").content

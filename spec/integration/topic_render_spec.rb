@@ -1,29 +1,53 @@
 # frozen_string_literal: true
 
 RSpec.describe DiscourseTopicRender do
+  def helper(accept: "text/html", user_agent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/135.0")
+    Middleware::AnonymousCache::Helper.new(
+      Rack::MockRequest.env_for(
+        "http://#{Discourse.current_hostname}/any-page",
+        "HTTP_ACCEPT" => accept,
+        "HTTP_USER_AGENT" => user_agent,
+      ),
+    )
+  end
+
   it "retains the public variant across a site JSON cache broadcast" do
-    helper = instance_double(Middleware::AnonymousCache::Helper, cache_key: "public variant")
     initial = described_class.variant(helper, "/any-page")
     Site.clear_anon_cache!
     expect(described_class.variant(helper, "/any-page")).to eq(initial)
   end
 
   it "keeps the variant across a signup and an unrelated post edit" do
-    helper = instance_double(Middleware::AnonymousCache::Helper, cache_key: "public variant")
     initial = described_class.variant(helper, "/any-page")
     Fabricate(:user)
     Fabricate(:post).update_column(:cooked, "<p>Updated</p>")
     expect(described_class.variant(helper, "/any-page")).to eq(initial)
   end
 
-  context "when a queued job outlives its admission window" do
+  it "shares a variant across browsers that only differ in their Accept header" do
+    expect(described_class.variant(helper(accept: "text/html,*/*;q=0.8"), "/any-page")).to eq(
+      described_class.variant(helper, "/any-page"),
+    )
+    expect(
+      described_class.variant(
+        helper(user_agent: "Mozilla/5.0 (iPhone) Mobile Safari"),
+        "/any-page",
+      ),
+    ).not_to eq(described_class.variant(helper, "/any-page"))
+  end
+
+  describe Jobs::BuildTopicRender do
+    fab!(:post)
+
     let(:variant) { "e" * 64 }
-    let(:args) { { ticket: SecureRandom.hex(16), variant: variant, headers: {}, route: "/example", device: "desktop" } }
-    let(:worker) { Jobs::BuildTopicRender.new }
+    let(:args) do
+      { variant: variant, route: post.topic.relative_url, device: "desktop", headers: {} }
+    end
+    let(:renderer) { instance_double(DiscourseTopicRender::Renderer) }
 
     around do |example|
       Dir.mktmpdir do |dir|
-        @store = DiscourseTopicRender::FileStore.new(dir, ttl: 60, budget: 8192)
+        @store = DiscourseTopicRender::FileStore.new(dir, ttl: 60, budget: 1.megabyte)
         example.run
       end
     end
@@ -31,43 +55,49 @@ RSpec.describe DiscourseTopicRender do
     before do
       SiteSetting.topic_render_enabled = true
       allow(DiscourseTopicRender).to receive(:store).and_return(@store)
-      allow(worker).to receive(:fresh_public_input).and_return("current public input")
+      allow(described_class).to receive(:renderer).and_return(renderer)
+      Discourse.redis.set(DiscourseTopicRender::PENDING_KEY, "1")
     end
 
-    it "rebuilds from fresh anonymous input without a pending ticket or input hint" do
-      renderer = double
-      allow(Jobs::BuildTopicRender).to receive(:renderer).and_return(renderer)
-      expect(renderer).to receive(:render).with(hash_including("html" => "current public input")).and_return("new")
-      worker.execute(args)
-      expect(@store.read(variant: variant)).to eq("new")
-    end
-
-    it "preserves a competing publication made during a cold render" do
-      renderer = double
-      allow(Jobs::BuildTopicRender).to receive(:renderer).and_return(renderer)
-      expect(renderer).to receive(:render) do
-        @store.publish(variant: variant, html: "winner", expected_mtime: nil)
-        "late"
+    it "renders the anonymous page without a preview and frees the render slot" do
+      allow(renderer).to receive(:render) do |html:, route:, device:|
+        expect(html).to include(post.topic.title)
+        expect(html).not_to include("data-discourse-route-preview")
+        expect([route, device]).to eq([post.topic.relative_url, "desktop"])
+        { "fragment" => "new" }
       end
-      worker.execute(args)
-      expect(@store.read(variant: variant)).to eq("winner")
+
+      described_class.new.execute(args)
+
+      expect(renderer).to have_received(:render)
+      data, = @store.read(variant)
+      expect(JSON.parse(data)).to eq("fragment" => "new")
+      expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
     end
-  end
 
-  it "backs off oversized results for the same document and releases the render slot" do
-    require_relative "../../lib/discourse_topic_render/renderer"
-    SiteSetting.topic_render_enabled = true
-    ticket = SecureRandom.hex(16)
-    input = { variant: "a" * 64, html: "admitted HTML" }
-    Discourse.redis.setex("topic-render:pending", 90, ticket)
-    Discourse.redis.setex("topic-render:input:#{ticket}", 90, Zlib.deflate(input.to_json))
-    html = "x" * DiscourseTopicRender::FileStore::MAX_HTML_SIZE
-    renderer = instance_double(DiscourseTopicRender::Renderer, render: html)
-    allow(Jobs::BuildTopicRender).to receive(:renderer).and_return(renderer)
+    it "skips a preview that is already fresh" do
+      @store.write(variant, "{}")
+      allow(renderer).to receive(:render)
+      described_class.new.execute(args)
+      expect(renderer).not_to have_received(:render)
+    end
 
-    Jobs::BuildTopicRender.new.execute(ticket: ticket)
+    it "backs off a rejected route and frees the render slot" do
+      allow(renderer).to receive(:render).and_raise(
+        DiscourseTopicRender::Renderer::Rejected,
+        "render deadline",
+      )
 
-    expect(Discourse.redis.ttl("topic-render:skip:#{input[:variant]}")).to be_between(1, 300)
-    expect(Discourse.redis.get("topic-render:pending")).to be_nil
+      described_class.new.execute(args)
+
+      expect(Discourse.redis.ttl(DiscourseTopicRender.skip_key(variant))).to be_between(1, 300)
+      expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
+    end
+
+    it "raises unexpected errors after backing off" do
+      allow(renderer).to receive(:render).and_raise(NoMethodError)
+      expect { described_class.new.execute(args) }.to raise_error(NoMethodError)
+      expect(Discourse.redis.get(DiscourseTopicRender.skip_key(variant))).to eq("1")
+    end
   end
 end

@@ -1,0 +1,110 @@
+# frozen_string_literal: true
+
+module DiscourseTopicRender
+  # A saved route preview shown inside the page Discourse renders for this request.
+  class Preview
+    ENV_KEY = "discourse_topic_render.preview"
+    FORWARDED_HEADERS = %w[HTTP_ACCEPT HTTP_USER_AGENT HTTP_ACCEPT_LANGUAGE].freeze
+    VARIANT_COOKIES = %w[
+      locale
+      automatically_translate
+      forced_color_mode
+      color_scheme_id
+      dark_scheme_id
+      theme_ids
+    ].freeze
+
+    def self.for(controller)
+      env = controller.request.env
+      env.fetch(ENV_KEY) { env[ENV_KEY] = find(controller) }
+    end
+
+    def self.find(controller)
+      return unless eligible?(controller)
+      request = controller.request
+      helper = Middleware::AnonymousCache::Helper.new(request.env)
+      return if helper.is_crawler? || helper.key_is_old_browser?
+
+      route = request.path.delete_prefix(Discourse.base_path).presence || "/"
+      variant = DiscourseTopicRender.variant(helper, route)
+      data, written_at = DiscourseTopicRender.store.read(variant)
+      stale =
+        if written_at
+          written_at < SiteSetting.topic_render_revalidate_seconds.seconds.ago
+        else
+          # Members only refresh previews that anonymous visits created.
+          controller.current_user.nil?
+        end
+      scheduled = stale && schedule(request.env, helper, route, variant)
+
+      preview = new(JSON.parse(data)) if data
+      status = preview ? "hit" : ("scheduled" if scheduled)
+      controller.response.set_header("X-Topic-Render", status) if status
+      preview
+    rescue StandardError => error
+      Discourse.warn_exception(error, message: "Topic render preview unavailable")
+      nil
+    end
+
+    def self.eligible?(controller)
+      request = controller.request
+      SiteSetting.topic_render_enabled && DiscourseTopicRender.release.present? &&
+        !SiteSetting.login_required && !request.env[DiscourseTopicRender::SKIP_ENV] &&
+        (controller.current_user.nil? || SiteSetting.topic_render_member_preview) &&
+        controller.response.status == 200 && request.get? && !request.xhr? &&
+        request.format.html? && request.query_string.empty? &&
+        request.host_with_port == Discourse.current_hostname_with_port
+    end
+
+    def self.schedule(env, helper, route, variant)
+      redis = Discourse.redis
+      return false if redis.get(DiscourseTopicRender.skip_key(variant))
+      return false unless redis.set(DiscourseTopicRender::PENDING_KEY, "1", nx: true, ex: 90)
+
+      headers = env.slice(*FORWARDED_HEADERS)
+      cookies = Rack::Request.new(env).cookies.slice(*VARIANT_COOKIES)
+      if cookies.any?
+        headers["HTTP_COOKIE"] = cookies.map { |k, v| "#{k}=#{Rack::Utils.escape(v)}" }.join("; ")
+      end
+      Jobs.enqueue(
+        :build_topic_render,
+        variant: variant,
+        route: route,
+        device: helper.is_mobile? ? "mobile" : "desktop",
+        headers: headers,
+      )
+      true
+    end
+
+    private_class_method :find, :eligible?, :schedule
+
+    def initialize(entry)
+      @fragment = entry.fetch("fragment").to_s
+      @sprite = entry.fetch("sprite").to_s
+      @saved = {
+        "html" => Array(entry.fetch("html_classes")),
+        "body" => Array(entry.fetch("body_classes")),
+      }
+      @added = {}
+    end
+
+    # Adds the layout classes the saved route had, remembering them for removal on reveal.
+    def classes(element, live)
+      @added[element] = @saved.fetch(element) - live
+      live + @added[element]
+    end
+
+    def markup
+      attributes =
+        {
+          "data-discourse-route-preview" => "",
+          "data-html-classes" => @added["html"]&.join(" "),
+          "data-body-classes" => @added["body"]&.join(" "),
+        }.filter_map { |name, value| %(#{name}="#{ERB::Util.html_escape(value)}") if value }
+      # The icon subset comes first so icons paint with the fragment, and leaves with the preview.
+      <<~HTML.html_safe
+        <section #{attributes.join(" ")} inert><div hidden>#{@sprite}</div>#{@fragment}</section>
+      HTML
+    end
+  end
+end
