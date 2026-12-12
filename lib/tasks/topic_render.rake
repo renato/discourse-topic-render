@@ -5,7 +5,7 @@ namespace :topic_render do
   task build: :environment do
     require_relative "../discourse_topic_render/renderer_build"
 
-    DiscourseTopicRender::RendererBuild.new(DiscourseTopicRender::ROOT).build
+    DiscourseTopicRender.build_renderer
   end
 end
 

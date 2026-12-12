@@ -5,8 +5,9 @@ require_relative "file_store"
 
 module DiscourseTopicRender
   ROOT = File.expand_path("../..", __dir__)
-  RELEASE = File.join(ROOT, "renderer", "release")
+  SNAPSHOT = File.join(ROOT, "renderer", "renderer.snapshot")
   PENDING_KEY = "topic-render:pending"
+  REVALIDATE_AFTER = 30.seconds
   # Marks in-process requests that collect renderer input, so they never show a preview.
   SKIP_ENV = "discourse_topic_render.skip"
 
@@ -14,30 +15,23 @@ module DiscourseTopicRender
     tenant = Digest::SHA256.hexdigest(RailsMultisite::ConnectionManagement.current_db)
     root =
       ENV.fetch("DISCOURSE_RENDER_CACHE_DIR") { Rails.root.join("tmp", "discourse-topic-render") }
-    FileStore.new(File.join(root, "v2", tenant), ttl: 7.days.to_i, budget: 256.megabytes)
+    FileStore.new(File.join(root, "v3", tenant), ttl: 7.days.to_i, budget: 256.megabytes)
   end
 
   def self.release
-    @release ||= File.read(File.join(RELEASE, "version")).strip
+    @release ||= File.mtime(SNAPSHOT).to_i.to_s
   rescue Errno::ENOENT
     nil
   end
 
   def self.variant(helper, route)
-    # Only durable inputs belong here. Discourse rebroadcasts /site_json on boot.
-    variant = [
+    key = [
       release,
-      Discourse.base_url,
       route,
       Middleware::AnonymousCache.build_cache_key(helper),
-      Discourse.git_version,
       Discourse.assets_digest,
-      SiteSetting.base_font,
-      DiscourseFonts::VERSION,
-      Discourse.asset_host,
-      "v13",
     ]
-    Digest::SHA256.hexdigest(variant.to_json)
+    Digest::SHA256.hexdigest(key.to_json)
   end
 
   def self.skip_key(variant)
@@ -67,7 +61,7 @@ module DiscourseTopicRender
     status, response_headers, stream = @app.call(env)
     body = +"".b
     stream.each { |part| body << part.b }
-    [status, response_headers, body]
+    [status, response_headers, body.force_encoding(Encoding::UTF_8)]
   ensure
     stream.close if stream.respond_to?(:close)
   end

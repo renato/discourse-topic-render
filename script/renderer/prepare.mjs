@@ -1,4 +1,3 @@
-import { captureRoute } from "./capture-route.mjs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
@@ -8,16 +7,14 @@ import { parseHTML } from "linkedom";
 import { build, transform } from "esbuild";
 import { init, parse } from "es-module-lexer";
 
-const [input, documentURL, output, dist] = process.argv.slice(2);
-if (!dist)
-  throw new Error(
-    "Expected HTML file, canonical document URL, output file, and matching Discourse frontend dist directory"
-  );
+const [input, documentURL, output] = process.argv.slice(2);
+if (!output) {
+  throw new Error("Expected HTML file, canonical document URL, and output file");
+}
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const { document } = parseHTML(await readFile(input, "utf8"));
-const map = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
-const imports = map.imports;
+const imports = JSON.parse(document.querySelector('script[type="importmap"]').textContent).imports;
 const setup = document.querySelector("#data-discourse-setup").dataset;
 const base = setup.baseUri || "";
 const origin = new URL(documentURL).origin;
@@ -26,23 +23,9 @@ const cdn = setup.cdn?.replace(/\/$/, "");
 const assetURL = (path) => (cdn || origin) + base + path;
 const siteURL = (url) => (cdn && url.startsWith(cdn + "/") ? origin + url.slice(cdn.length) : url);
 const urlOf = (path, ref = documentURL) => new URL(path, ref).href;
-const manifest = JSON.parse(await readFile(join(dist, "manifest/manifest.json"), "utf8"));
-const localFiles = new Map(Object.values(manifest.importMap).map(file => [assetURL("/" + file), file]));
-const collect = (selector, attribute) =>
-  [...document.querySelectorAll(selector)].map(node => node.getAttribute(attribute));
-const scripts = collect("script[src]", "src");
-const links = collect('link[rel="modulepreload"]', "href");
-const entry = document.querySelector('script[data-discourse-entrypoint="discourse"]').getAttribute("src");
-if (urlOf(entry) !== assetURL("/" + manifest.entrypoints.discourse)) {
-  throw new Error("Frontend dist and document entry points differ");
-}
 const sprite = setup.svgSpritePath;
-const config = {
-  scripts, links, sprite, original_map: map,
-  viewports: JSON.parse(await readFile(join(here, "viewports.json"), "utf8")),
-};
 const responses = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-const modules = new Set(localFiles.keys());
+const modules = new Set();
 const classics = new Set();
 for (const el of document.querySelectorAll("script[src]")) {
   const url = urlOf(el.getAttribute("src"));
@@ -57,20 +40,15 @@ for (const el of document.querySelectorAll("script[src]")) {
 for (const el of document.querySelectorAll("link[rel=modulepreload]")) {
   modules.add(urlOf(el.getAttribute("href")));
 }
-for (const [name, path] of Object.entries(imports)) {
-  if (name.startsWith("discourse/plugins/")) modules.add(urlOf(path));
-}
+// Mapped modules include chunks the page only imports lazily.
+for (const path of Object.values(imports)) modules.add(urlOf(path));
 if (sprite) classics.add(assetURL(sprite));
 async function source(url) {
   const parsed = new URL(siteURL(url));
   if (parsed.origin !== origin && !url.startsWith("data:text/javascript,")) {
     throw new Error("Unexpected module origin: " + parsed.origin);
   }
-  if (localFiles.has(url)) {
-    return readFile(join(dist, localFiles.get(url)), "utf8");
-  }
   if (parsed.protocol === "data:") return (await fetch(url)).text();
-  // Rails serves the installed site's compiled plugin, theme, and locale assets locally.
   process.stdout.write(JSON.stringify(siteURL(url)) + "\n");
   const response = await responses.next();
   if (response.done) throw new Error("Missing asset: " + url);
@@ -141,8 +119,6 @@ for (const url of classics)
   chunks.push(
     `classics[${JSON.stringify(url)}] = ${JSON.stringify(await source(url))};`
   );
-chunks.push(captureRoute.toString());
 chunks.push(await readFile(join(here, "dom-runtime.js"), "utf8"));
 await writeFile(output, chunks.join("\n"));
-await writeFile(join(dirname(output), "config.json"), JSON.stringify(config));
 process.stdin.destroy();

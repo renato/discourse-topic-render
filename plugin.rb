@@ -10,19 +10,6 @@ register_asset "stylesheets/preview.scss"
 
 require_relative "lib/discourse_topic_render/cache"
 require_relative "lib/discourse_topic_render/preview"
-require_relative "lib/discourse_topic_render/font_preload"
-
-register_html_builder("server:before-script-load") do |controller|
-  if (href = DiscourseTopicRender::FontPreload.href)
-    controller.helpers.tag.link(
-      rel: "preload",
-      as: "font",
-      type: "font/woff2",
-      crossorigin: "anonymous",
-      href: href,
-    )
-  end
-end
 
 register_modifier(:html_classes) do |classes, controller|
   DiscourseTopicRender::Preview.for(controller)&.classes("html", classes) || classes

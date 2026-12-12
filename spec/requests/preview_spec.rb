@@ -6,7 +6,6 @@ RSpec.describe "Topic render previews", type: :request do
 
   let(:headers) do
     {
-      "HOST" => Discourse.current_hostname_with_port,
       "HTTP_USER_AGENT" =>
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
       "ACCEPT" => "text/html",

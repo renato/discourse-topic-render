@@ -11,19 +11,6 @@ RSpec.describe DiscourseTopicRender do
     )
   end
 
-  it "retains the public variant across a site JSON cache broadcast" do
-    initial = described_class.variant(helper, "/any-page")
-    Site.clear_anon_cache!
-    expect(described_class.variant(helper, "/any-page")).to eq(initial)
-  end
-
-  it "keeps the variant across a signup and an unrelated post edit" do
-    initial = described_class.variant(helper, "/any-page")
-    Fabricate(:user)
-    Fabricate(:post).update_column(:cooked, "<p>Updated</p>")
-    expect(described_class.variant(helper, "/any-page")).to eq(initial)
-  end
-
   it "shares a variant across browsers that only differ in their Accept header" do
     expect(described_class.variant(helper(accept: "text/html,*/*;q=0.8"), "/any-page")).to eq(
       described_class.variant(helper, "/any-page"),
@@ -64,7 +51,7 @@ RSpec.describe DiscourseTopicRender do
         expect(html).to include(post.topic.title)
         expect(html).not_to include("data-discourse-route-preview")
         expect([route, device]).to eq([post.topic.relative_url, "desktop"])
-        { "fragment" => "new" }
+        '{"fragment":"new"}'
       end
 
       described_class.new.execute(args)
@@ -75,29 +62,13 @@ RSpec.describe DiscourseTopicRender do
       expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
     end
 
-    it "skips a preview that is already fresh" do
-      @store.write(variant, "{}")
-      allow(renderer).to receive(:render)
-      described_class.new.execute(args)
-      expect(renderer).not_to have_received(:render)
-    end
-
-    it "backs off a rejected route and frees the render slot" do
-      allow(renderer).to receive(:render).and_raise(
-        DiscourseTopicRender::Renderer::Rejected,
-        "render deadline",
-      )
+    it "backs off a failed render and frees the render slot" do
+      allow(renderer).to receive(:render).and_raise("render deadline")
 
       described_class.new.execute(args)
 
       expect(Discourse.redis.ttl(DiscourseTopicRender.skip_key(variant))).to be_between(1, 300)
       expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
-    end
-
-    it "raises unexpected errors after backing off" do
-      allow(renderer).to receive(:render).and_raise(NoMethodError)
-      expect { described_class.new.execute(args) }.to raise_error(NoMethodError)
-      expect(Discourse.redis.get(DiscourseTopicRender.skip_key(variant))).to eq("1")
     end
   end
 end

@@ -30,7 +30,7 @@ module DiscourseTopicRender
       data, written_at = DiscourseTopicRender.store.read(variant)
       stale =
         if written_at
-          written_at < SiteSetting.topic_render_revalidate_seconds.seconds.ago
+          written_at < DiscourseTopicRender::REVALIDATE_AFTER.ago
         else
           # Members only refresh previews that anonymous visits created.
           controller.current_user.nil?
@@ -48,12 +48,11 @@ module DiscourseTopicRender
 
     def self.eligible?(controller)
       request = controller.request
-      SiteSetting.topic_render_enabled && DiscourseTopicRender.release.present? &&
-        !SiteSetting.login_required && !request.env[DiscourseTopicRender::SKIP_ENV] &&
+      DiscourseTopicRender.release && !SiteSetting.login_required &&
+        !request.env[DiscourseTopicRender::SKIP_ENV] &&
         (controller.current_user.nil? || SiteSetting.topic_render_member_preview) &&
         controller.response.status == 200 && request.get? && !request.xhr? &&
-        request.format.html? && request.query_string.empty? &&
-        request.host_with_port == Discourse.current_hostname_with_port
+        request.format.html? && request.query_string.empty?
     end
 
     def self.schedule(env, helper, route, variant)

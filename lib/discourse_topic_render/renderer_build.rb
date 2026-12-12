@@ -2,91 +2,40 @@
 
 require "open3"
 require "tmpdir"
+require "mini_racer"
+require_relative "cache"
 
 module DiscourseTopicRender
-  class RendererBuild
-    def initialize(plugin_root)
-      @plugin_root = plugin_root
-      @origin = URI(Discourse.base_url + "/")
-    end
-
-    def build
-      scripts = File.join(@plugin_root, "script")
-      system(
-        "npm",
-        "ci",
-        "--no-audit",
-        "--no-fund",
-        chdir: File.join(scripts, "renderer"),
-        exception: true,
-      )
-      parent = File.join(@plugin_root, "renderer")
-      FileUtils.mkdir_p(parent)
-      Dir.mktmpdir("build-", parent) do |tmp|
-        url = @origin
-        5.times do
-          status, headers, html = request(url)
-          if status == 200
-            File.binwrite(File.join(tmp, "input.html"), html)
-            break
-          end
-          unless (300..399).cover?(status)
-            raise "Cannot build the anonymous document (HTTP #{status})"
-          end
-          url = URI.join(url, headers.fetch("location"))
+  # Compiles the app the anonymous homepage loads into a snapshot the renderer boots from.
+  def self.build_renderer
+    scripts = File.join(ROOT, "script", "renderer")
+    system("npm", "ci", "--no-audit", "--no-fund", chdir: scripts, exception: true)
+    FileUtils.mkdir_p(File.dirname(SNAPSHOT))
+    Dir.mktmpdir("build-", File.dirname(SNAPSHOT)) do |tmp|
+      status, _, html = request("/", "HTTP_ACCEPT" => "text/html")
+      raise "Cannot build from the anonymous homepage (HTTP #{status})" unless status == 200
+      File.write(File.join(tmp, "input.html"), html)
+      worker = File.join(tmp, "worker.js")
+      command = [
+        "node",
+        File.join(scripts, "prepare.mjs"),
+        File.join(tmp, "input.html"),
+        Discourse.base_url + "/",
+        worker,
+      ]
+      Open3.popen2(*command) do |input, output, process|
+        output.each_line do |line|
+          path = URI(JSON.parse(line)).path.delete_prefix(Discourse.base_path)
+          status, _, body = request(path, "HTTP_ACCEPT" => "*/*")
+          raise "Cannot read renderer asset #{path} (HTTP #{status})" unless status == 200
+          input.puts(JSON.generate(body))
         end
-        raise "Anonymous homepage did not resolve" unless File.file?(File.join(tmp, "input.html"))
-        worker = File.join(tmp, "worker.js")
-        command = [
-          "node",
-          File.join(scripts, "renderer/prepare.mjs"),
-          File.join(tmp, "input.html"),
-          url.to_s,
-          worker,
-          Rails.root.join("frontend/discourse/dist").to_s,
-        ]
-        Open3.popen2(*command) do |input, output, process|
-          output.each_line do |line|
-            asset = URI(JSON.parse(line))
-            status, _, body = request(asset)
-            raise "Cannot read renderer asset #{asset.path} (HTTP #{status})" unless status == 200
-            input.puts(JSON.generate(body.force_encoding(Encoding::UTF_8)))
-          end
-          raise "Renderer compilation failed" unless process.value.success?
-        end
-        snapshot = File.join(tmp, "renderer.snapshot")
-        system(
-          RbConfig.ruby,
-          File.join(scripts, "build-snapshot.rb"),
-          worker,
-          snapshot,
-          exception: true,
-        )
-        version = Digest::SHA256.file(snapshot).hexdigest
-        # Publish only complete builds. Existing workers can finish on their previous snapshot.
-        release = File.join(parent, version)
-        unless File.directory?(release)
-          artifact = File.join(tmp, "release")
-          Dir.mkdir(artifact)
-          FileUtils.mv([snapshot, File.join(tmp, "config.json")], artifact)
-          File.write(File.join(artifact, "version"), version)
-          File.rename(artifact, release)
-        end
-        link = File.join(tmp, "current")
-        File.symlink(release, link)
-        File.rename(link, File.join(parent, "release"))
+        raise "Renderer compilation failed" unless process.value.success?
       end
-    end
-
-    private
-
-    def request(uri)
-      base = Discourse.base_path
-      same_origin =
-        uri.scheme == @origin.scheme && uri.host == @origin.host && uri.port == @origin.port
-      inside_base = uri.path == base || uri.path.start_with?(base + "/")
-      raise "Renderer asset is outside the site" unless same_origin && inside_base
-      DiscourseTopicRender.request(uri.path.delete_prefix(base), "HTTP_ACCEPT" => "text/html,*/*")
+      snapshot = File.join(tmp, "renderer.snapshot")
+      File.binwrite(snapshot, MiniRacer::Snapshot.new(File.read(worker)).dump)
+      # Running workers keep the snapshot they loaded.
+      File.rename(snapshot, SNAPSHOT)
     end
   end
 end

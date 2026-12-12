@@ -5,12 +5,6 @@ require "zlib"
 
 module DiscourseTopicRender
   class FileStore
-    class EntryTooLarge < StandardError
-    end
-
-    DIGEST = /\A[0-9a-f]{64}\z/
-    MAX_ENTRY_SIZE = 2 * 1024 * 1024
-
     def initialize(directory, ttl:, budget:)
       @directory = directory
       @ttl = ttl
@@ -19,67 +13,42 @@ module DiscourseTopicRender
 
     # Returns the saved data and when it was written, or nil.
     def read(variant)
-      File.open(path_for(variant), "rb") do |file|
-        stat = file.stat
-        next if stat.mtime <= Time.now - @ttl || stat.size > MAX_ENTRY_SIZE
-        [Zlib.inflate(file.read).force_encoding(Encoding::UTF_8), stat.mtime]
-      end
+      path = path_for(variant)
+      written_at = File.mtime(path)
+      return if written_at <= Time.now - @ttl
+      [Zlib.inflate(File.binread(path)).force_encoding(Encoding::UTF_8), written_at]
     rescue Errno::ENOENT, Zlib::Error
       nil
     end
 
     def write(variant, data)
-      path = path_for(variant)
-      payload = Zlib.deflate(data, Zlib::BEST_SPEED)
-      if payload.bytesize > MAX_ENTRY_SIZE || charge(payload.bytesize) > @budget
-        raise EntryTooLarge, "Compressed entry exceeds the cache entry limit"
+      FileUtils.mkdir_p(@directory)
+      File.atomic_write(path_for(variant)) do |file|
+        file.write(Zlib.deflate(data, Zlib::BEST_SPEED))
       end
-
-      FileUtils.mkdir_p(@directory, mode: 0o700)
-      File.open(File.join(@directory, ".lock"), File::RDWR | File::CREAT, 0o600) do |lock|
-        lock.flock(File::LOCK_EX)
-        pending = File.join(@directory, ".pending")
-        begin
-          File.open(pending, "wb", 0o600) { |file| file.write(payload) }
-          prune(path, charge(payload.bytesize))
-          File.rename(pending, path)
-        ensure
-          File.unlink(pending) if File.exist?(pending)
-        end
-      end
+      prune
     end
 
     private
 
     def path_for(variant)
-      raise ArgumentError, "invalid variant digest" unless DIGEST.match?(variant)
       File.join(@directory, "#{variant}.render")
     end
 
-    # Charge at least one filesystem block so tiny entries also have a bound.
-    def charge(size)
-      ((size + 4095) / 4096) * 4096
-    end
-
-    def prune(replacement, used)
+    # Keeps the newest entries that fit the budget.
+    def prune
       cutoff = Time.now - @ttl
-      entries =
-        Dir
-          .glob(File.join(@directory, "*.render"))
-          .filter_map do |path|
-            next if path == replacement
-            stat = File.stat(path)
-            [stat.mtime, path, charge(stat.size)]
-          end
-      entries
-        .sort_by(&:first)
-        .reverse_each do |mtime, path, size|
-          if mtime <= cutoff || used + size > @budget
-            File.unlink(path)
-          else
-            used += size
-          end
+      used = 0
+      Dir
+        .glob(File.join(@directory, "*.render"))
+        .map { |path| [File.stat(path), path] }
+        .sort_by { |stat, _| -stat.mtime.to_f }
+        .each do |stat, path|
+          used += stat.size
+          File.unlink(path) if stat.mtime <= cutoff || used > @budget
         end
+    rescue Errno::ENOENT
+      nil
     end
   end
 end

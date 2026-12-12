@@ -4,7 +4,3 @@ plugins:
   topic_render_member_preview:
     default: false
     hidden: true
-  topic_render_revalidate_seconds:
-    default: 30
-    min: 1
-    max: 604800

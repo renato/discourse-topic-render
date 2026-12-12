@@ -2,4 +2,3 @@ en:
   site_settings:
     topic_render_enabled: "Show a pre-rendered preview of public pages until the app loads."
     topic_render_member_preview: "Experimentally show the public page preview to signed-in members until the app loads."
-    topic_render_revalidate_seconds: "After this many seconds, the next visit to a page refreshes its preview in the background."

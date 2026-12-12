@@ -38,11 +38,10 @@ Object.assign(globalThis, {
     log() {},
     info() {},
     warn() {},
-    error(...x) {
-      globalThis.lastWarning = x.map((a) => a?.stack || String(a)).join(" ");
-    },
+    error() {},
   },
 });
+// Runs due timers and reports whether the route has rendered.
 function tick() {
   for (const [id, j] of [...jobs]) {
     if (!jobs.has(id) || j.at > Date.now()) continue;
@@ -50,8 +49,9 @@ function tick() {
     else jobs.delete(id);
     j.fn(...j.args);
   }
+  if (error) throw Error(error);
+  return bootComplete && completedRoute;
 }
-let requestedLocation;
 let bootComplete = false,
   error = null,
   completedRoute = null;
@@ -96,7 +96,6 @@ function boot(html, url, viewport) {
     .addEventListener("discourse:route-rendered", () => {
       completedRoute = true;
     });
-  requestedLocation = url;
   Object.assign(w, dom, {
     document: doc,
     navigator: {
@@ -154,16 +153,6 @@ function boot(html, url, viewport) {
       },
     },
   });
-  w.DOMParser = class extends dom.DOMParser {
-    parseFromString(v, t) {
-      return super.parseFromString(
-        t === "text/html" && !/<html[\s>]/i.test(v)
-          ? "<html><body>" + v + "</body></html>"
-          : v,
-        t
-      );
-    }
-  };
   doc.adoptNode = (n) => {
     n.remove();
     function visit(x) {
@@ -186,7 +175,7 @@ function boot(html, url, viewport) {
     removeEventListener() {},
   });
   w.CSS = {
-    escape: (s) => String(s).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c),
+    escape: String,
     supports: () => false,
   };
   for (const k of ["ResizeObserver", "IntersectionObserver"])
@@ -290,11 +279,32 @@ function boot(html, url, viewport) {
     })
     .catch(record);
 }
-function ready() {
-  if (error) throw Error(error);
-  return bootComplete && !!completedRoute;
-}
-function serializeRoute() {
-  if (!ready()) throw Error("route has not rendered");
-  return JSON.stringify(captureRoute(requestedLocation));
+function serializeRoute(route) {
+  const root = document.getElementById("main");
+  const owner = window.Discourse;
+  const router = owner.lookup("service:router");
+  if (router.currentURL !== route || !root.firstElementChild) {
+    throw new Error("The route did not render: " + router.currentURL);
+  }
+  const classes = owner.lookup("service:element-classes");
+  const sprite = document.getElementById("svg-sprites")?.cloneNode(true);
+  if (sprite) {
+    const symbols = new Map(
+      [...sprite.querySelectorAll("symbol[id]")].map((el) => ["#" + el.id, el])
+    );
+    const refs = (node) =>
+      [...(node?.querySelectorAll("use") || [])].map(
+        (el) => el.getAttribute("href") || el.getAttribute("xlink:href")
+      );
+    const used = new Set(refs(root));
+    for (const id of used)
+      for (const nested of refs(symbols.get(id))) used.add(nested);
+    for (const [id, symbol] of symbols) if (!used.has(id)) symbol.remove();
+  }
+  return JSON.stringify({
+    fragment: root.innerHTML,
+    sprite: sprite?.innerHTML || "",
+    html_classes: [...classes.classesFor(document.documentElement)],
+    body_classes: [...classes.classesFor(document.body)],
+  });
 }
