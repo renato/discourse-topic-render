@@ -18,22 +18,25 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { document } = parseHTML(await readFile(input, "utf8"));
 const map = JSON.parse(document.querySelector('script[type="importmap"]').textContent);
 const imports = map.imports;
-const base =
-  document.querySelector("#data-discourse-setup").dataset.baseUri || "";
+const setup = document.querySelector("#data-discourse-setup").dataset;
+const base = setup.baseUri || "";
 const origin = new URL(documentURL).origin;
+const cdn = setup.cdn?.replace(/\/$/, "");
+// Assets keep the URLs the document uses; the site serves the same paths a CDN mirrors.
+const assetURL = (path) => (cdn || origin) + base + path;
+const siteURL = (url) => (cdn && url.startsWith(cdn + "/") ? origin + url.slice(cdn.length) : url);
 const urlOf = (path, ref = documentURL) => new URL(path, ref).href;
 const manifest = JSON.parse(await readFile(join(dist, "manifest/manifest.json"), "utf8"));
-const localFiles = new Map(Object.values(manifest.importMap).map(file => [urlOf(base + "/" + file), file]));
+const localFiles = new Map(Object.values(manifest.importMap).map(file => [assetURL("/" + file), file]));
 const collect = (selector, attribute) =>
   [...document.querySelectorAll(selector)].map(node => node.getAttribute(attribute));
 const scripts = collect("script[src]", "src");
 const links = collect('link[rel="modulepreload"]', "href");
 const entry = document.querySelector('script[data-discourse-entrypoint="discourse"]').getAttribute("src");
-if (urlOf(entry) !== urlOf(base + "/" + manifest.entrypoints.discourse)) {
+if (urlOf(entry) !== assetURL("/" + manifest.entrypoints.discourse)) {
   throw new Error("Frontend dist and document entry points differ");
 }
-const sprite = document.querySelector("#data-discourse-setup").dataset
-  .svgSpritePath;
+const sprite = setup.svgSpritePath;
 const config = {
   scripts, links, sprite, original_map: map,
   viewports: JSON.parse(await readFile(join(here, "viewports.json"), "utf8")),
@@ -45,7 +48,7 @@ for (const el of document.querySelectorAll("script[src]")) {
   const url = urlOf(el.getAttribute("src"));
   const file = new URL(url).pathname.split("/").pop();
   if (
-    !url.startsWith(origin + base + "/") ||
+    !siteURL(url).startsWith(origin + base + "/") ||
     /^(browser-detect|browser-update|google-universal-analytics|google-tag-manager)/.test(file)
   )
     continue;
@@ -57,9 +60,9 @@ for (const el of document.querySelectorAll("link[rel=modulepreload]")) {
 for (const [name, path] of Object.entries(imports)) {
   if (name.startsWith("discourse/plugins/")) modules.add(urlOf(path));
 }
-if (sprite) classics.add(urlOf(base + sprite));
+if (sprite) classics.add(assetURL(sprite));
 async function source(url) {
-  const parsed = new URL(url);
+  const parsed = new URL(siteURL(url));
   if (parsed.origin !== origin && !url.startsWith("data:text/javascript,")) {
     throw new Error("Unexpected module origin: " + parsed.origin);
   }
@@ -68,7 +71,7 @@ async function source(url) {
   }
   if (parsed.protocol === "data:") return (await fetch(url)).text();
   // Rails serves the installed site's compiled plugin, theme, and locale assets locally.
-  process.stdout.write(JSON.stringify(url) + "\n");
+  process.stdout.write(JSON.stringify(siteURL(url)) + "\n");
   const response = await responses.next();
   if (response.done) throw new Error("Missing asset: " + url);
   return JSON.parse(response.value);
@@ -109,7 +112,13 @@ for (const url of modules) {
     if (!entry.n || entry.t === 3) continue;
     const name = entry.n;
     modules.add(
-      urlOf(imports[name] || imports[new URL(name, url).pathname] || name, url)
+      urlOf(
+        imports[name] ||
+          imports[new URL(name, url).href] ||
+          imports[new URL(name, url).pathname] ||
+          name,
+        url
+      )
     );
   }
   const { code } = await transform(body, {

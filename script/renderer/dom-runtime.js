@@ -246,7 +246,8 @@ function boot(html, url, viewport) {
     ).imports,
     mods = new Map();
   function resolve(k, ref) {
-    return new URL(map[k] || map[new URL(k, ref).pathname] || k, ref).href;
+    const url = new URL(k, ref);
+    return new URL(map[k] || map[url.href] || map[url.pathname] || k, ref).href;
   }
   function load(u) {
     if (mods.has(u)) return mods.get(u).exports;

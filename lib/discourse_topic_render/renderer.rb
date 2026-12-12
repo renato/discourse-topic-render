@@ -36,7 +36,8 @@ class DiscourseTopicRender::Renderer
     # A snapshot may contain unused factories for disabled plugins.
     unless scripts == @config.fetch("scripts") && links == expected_links - missing &&
              missing.all? { |url|
-               disabled.any? && url.start_with?("#{setup["data-base-uri"]}/assets/js/plugins/")
+               disabled.any? &&
+                 URI(url).path.start_with?("#{setup["data-base-uri"]}/assets/js/plugins/")
              } && setup["data-svg-sprite-path"] == @config.fetch("sprite")
       raise Rejected, "asset set changed"
     end
