@@ -154,6 +154,16 @@ function boot(html, url, viewport) {
       },
     },
   });
+  // The parser makes an HTML fragment the root element; browsers put it in the body.
+  w.DOMParser = class extends dom.DOMParser {
+    parseFromString(markup, type) {
+      const parsed = super.parseFromString(markup, type);
+      return type === "text/html" &&
+        parsed.documentElement?.localName !== "html"
+        ? super.parseFromString(`<html><body>${markup}</body></html>`, type)
+        : parsed;
+    }
+  };
   doc.adoptNode = (n) => {
     n.remove();
     function visit(x) {
