@@ -9,8 +9,8 @@ class DiscourseTopicRender::Renderer
     JSON.parse(File.read(File.join(DiscourseTopicRender::ROOT, "script/renderer/viewports.json")))
   SERVER = File.join(DiscourseTopicRender::ROOT, "script/renderer/server.mjs")
   DEADLINE = 8
-  # Long enough to cover a burst of renders, short enough not to hold memory between them.
-  IDLE = 120
+  # Restarts are cheap once the compiled script is saved, so memory is freed between bursts.
+  IDLE = 30
   # Time to start Node and compile the worker before the first render begins.
   STARTUP = 5
 

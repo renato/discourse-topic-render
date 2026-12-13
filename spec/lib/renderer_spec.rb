@@ -27,6 +27,7 @@ RSpec.describe DiscourseTopicRender::Renderer do
 
   after do
     renderer.stop
+    FileUtils.rm_f(Dir["#{worker.path}.*.cache"])
     worker.unlink
   end
 
@@ -44,6 +45,20 @@ RSpec.describe DiscourseTopicRender::Renderer do
     )
     expect(JSON.parse(second)).to include("route" => "/categories", "ticks" => 3)
     expect(Open3).to have_received(:popen2).once
+  end
+
+  it "starts later processes from the compiled script of the same code only" do
+    renderer.render(html: "ok", route: "/latest", device: "desktop")
+    renderer.stop
+    expect(Dir["#{worker.path}.*.cache"].size).to eq(1)
+
+    source = File.read(worker.path)
+    changed = source.sub("ticks: page.ticks", "ticks: page.html ")
+    expect(changed.bytesize).to eq(source.bytesize)
+    File.write(worker.path, changed)
+
+    entry = described_class.new(worker.path).render(html: "ok", route: "/", device: "desktop")
+    expect(JSON.parse(entry)).to include("ticks" => "ok")
   end
 
   it "starts a new process once the previous one has gone idle" do
