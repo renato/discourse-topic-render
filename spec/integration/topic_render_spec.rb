@@ -58,8 +58,27 @@ RSpec.describe DiscourseTopicRender do
 
       expect(renderer).to have_received(:render)
       data, = @store.read(variant)
-      expect(JSON.parse(data)).to eq("fragment" => "new")
+      expect(JSON.parse(data)).to include("fragment" => "new")
       expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
+    end
+
+    it "keeps the saved preview without rendering while the page stays the same" do
+      allow(renderer).to receive(:render).and_return('{"fragment":"new"}')
+      described_class.new.execute(args)
+      _, rendered_at = @store.read(variant)
+
+      freeze_time 10.seconds.from_now
+      described_class.new.execute(args)
+
+      expect(renderer).to have_received(:render).once
+      data, written_at = @store.read(variant)
+      expect(JSON.parse(data)).to include("fragment" => "new")
+      expect(written_at).to be > rendered_at
+
+      post.update_columns(cooked: "<p>A changed post</p>")
+      described_class.new.execute(args)
+
+      expect(renderer).to have_received(:render).twice
     end
 
     it "backs off a failed render and frees the render slot" do

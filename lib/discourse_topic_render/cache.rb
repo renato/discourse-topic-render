@@ -34,6 +34,14 @@ module DiscourseTopicRender
     Digest::SHA256.hexdigest(key.to_json)
   end
 
+  # Identifies a page by its content, leaving out the values every response draws anew.
+  def self.page_digest(html)
+    doc = Nokogiri.HTML5(html)
+    doc.css("[nonce]").each { |element| element.remove_attribute("nonce") }
+    doc.at_css('meta[name="discourse-track-view-session-id"]')&.remove
+    Digest::SHA256.hexdigest(doc.to_html)
+  end
+
   def self.skip_key(variant)
     "topic-render:skip:#{variant}"
   end
