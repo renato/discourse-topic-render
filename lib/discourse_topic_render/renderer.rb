@@ -1,28 +1,76 @@
 # frozen_string_literal: true
 require_relative "cache"
-require "mini_racer"
+require "io/wait"
+require "open3"
 
+# Renders routes in a Node process that this Ruby process starts on demand.
 class DiscourseTopicRender::Renderer
   VIEWPORTS =
     JSON.parse(File.read(File.join(DiscourseTopicRender::ROOT, "script/renderer/viewports.json")))
+  SERVER = File.join(DiscourseTopicRender::ROOT, "script/renderer/server.mjs")
   DEADLINE = 8
+  # Long enough to cover a burst of renders, short enough not to hold memory between them.
+  IDLE = 120
+  # Time to start Node and compile the worker before the first render begins.
+  STARTUP = 5
 
-  def initialize(snapshot)
-    @snapshot = snapshot
+  def initialize(worker, deadline: DEADLINE, idle: IDLE)
+    @worker = worker
+    @deadline = deadline
+    @idle = idle
+    @lock = Mutex.new
   end
 
   # Boots the app on the given page and returns the preview entry as JSON.
   def render(html:, route:, device:)
-    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + DEADLINE
-    ctx = MiniRacer::Context.new(snapshot: @snapshot, timeout: DEADLINE * 1000)
-    ctx.call("initializeDOMRuntime")
-    ctx.call("boot", html, Discourse.base_url + route, VIEWPORTS.fetch(device))
-    until ctx.call("tick", route)
-      raise "render deadline" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-      sleep 0.001
+    request = {
+      html: html,
+      url: Discourse.base_url + route,
+      route: route,
+      viewport: VIEWPORTS.fetch(device),
+    }.to_json
+    @lock.synchronize do
+      response = exchange(request) || (stop && exchange(request))
+      raise "Renderer exited during the render" unless response
+      raise response["error"] if response["error"]
+      response.fetch("entry")
     end
-    ctx.call("serializeRoute", route)
-  ensure
-    ctx&.dispose
+  end
+
+  def stop
+    if @pid == Process.pid
+      begin
+        Process.kill("KILL", @process.pid) if @process.alive?
+      rescue Errno::ESRCH
+      end
+      @process.join
+      @input.close
+      @output.close
+    end
+    @pid = nil
+    true
+  end
+
+  private
+
+  # Returns nil when the process had already gone idle, so the caller can start another.
+  def exchange(request)
+    stop if @pid == Process.pid && !@process.alive?
+    start if @pid != Process.pid
+    @input.puts(request)
+    @input.flush
+    unless @output.wait_readable(@deadline + STARTUP)
+      stop
+      raise "render deadline"
+    end
+    line = @output.gets
+    JSON.parse(line) if line
+  rescue Errno::EPIPE
+    nil
+  end
+
+  def start
+    @input, @output, @process = Open3.popen2("node", SERVER, @worker, @idle.to_s, @deadline.to_s)
+    @pid = Process.pid
   end
 end

@@ -7,10 +7,7 @@ module Jobs
     sidekiq_options queue: "low", retry: false
 
     def self.renderer
-      @renderer ||=
-        DiscourseTopicRender::Renderer.new(
-          MiniRacer::Snapshot.load(File.binread(DiscourseTopicRender::SNAPSHOT)),
-        )
+      @renderer ||= DiscourseTopicRender::Renderer.new(DiscourseTopicRender::WORKER)
     end
 
     def execute(args)

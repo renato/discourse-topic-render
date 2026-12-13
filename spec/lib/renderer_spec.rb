@@ -1,0 +1,76 @@
+# frozen_string_literal: true
+
+require_relative "../../lib/discourse_topic_render/renderer"
+
+RSpec.describe DiscourseTopicRender::Renderer do
+  let(:worker) do
+    file = Tempfile.new(%w[worker .js])
+    file.write(<<~JS)
+      let page;
+      function initializeDOMRuntime() {}
+      function boot(html, url, viewport) {
+        page = { html, url, width: viewport.width, ticks: 0 };
+        while (html === "hang") {}
+      }
+      function tick(route) {
+        if (page.html === "fail") throw new Error("the page failed");
+        return page.html !== "stall" && ++page.ticks > 2;
+      }
+      function serializeRoute(route) {
+        return JSON.stringify({ route, url: page.url, width: page.width, ticks: page.ticks });
+      }
+    JS
+    file.close
+    file
+  end
+  let(:renderer) { described_class.new(worker.path, deadline: 1, idle: 0.3) }
+
+  after do
+    renderer.stop
+    worker.unlink
+  end
+
+  it "renders each route in a fresh page of one process" do
+    allow(Open3).to receive(:popen2).and_call_original
+
+    first = renderer.render(html: "ok", route: "/latest", device: "desktop")
+    second = renderer.render(html: "ok", route: "/categories", device: "mobile")
+
+    expect(JSON.parse(first)).to eq(
+      "route" => "/latest",
+      "url" => "#{Discourse.base_url}/latest",
+      "width" => described_class::VIEWPORTS.dig("desktop", "width"),
+      "ticks" => 3,
+    )
+    expect(JSON.parse(second)).to include("route" => "/categories", "ticks" => 3)
+    expect(Open3).to have_received(:popen2).once
+  end
+
+  it "starts a new process once the previous one has gone idle" do
+    allow(Open3).to receive(:popen2).and_call_original
+    renderer.render(html: "ok", route: "/latest", device: "desktop")
+
+    sleep 0.8
+
+    expect(renderer.render(html: "ok", route: "/latest", device: "desktop")).to include("/latest")
+    expect(Open3).to have_received(:popen2).twice
+  end
+
+  it "reports a page that fails or never renders" do
+    expect { renderer.render(html: "fail", route: "/", device: "desktop") }.to raise_error(
+      /the page failed/,
+    )
+    expect { renderer.render(html: "stall", route: "/", device: "desktop") }.to raise_error(
+      /render deadline/,
+    )
+  end
+
+  it "stops a render that blocks the process and recovers" do
+    stub_const(described_class, "STARTUP", 1) do
+      expect { renderer.render(html: "hang", route: "/", device: "desktop") }.to raise_error(
+        /render deadline/,
+      )
+      expect(renderer.render(html: "ok", route: "/latest", device: "desktop")).to include("/latest")
+    end
+  end
+end

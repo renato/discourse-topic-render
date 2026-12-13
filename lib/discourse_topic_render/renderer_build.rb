@@ -2,16 +2,15 @@
 
 require "open3"
 require "tmpdir"
-require "mini_racer"
 require_relative "cache"
 
 module DiscourseTopicRender
-  # Compiles the app the anonymous homepage loads into a snapshot the renderer boots from.
+  # Bundles the app the anonymous homepage loads into the script the renderer boots.
   def self.build_renderer
     scripts = File.join(ROOT, "script", "renderer")
     system("npm", "ci", "--no-audit", "--no-fund", chdir: scripts, exception: true)
-    FileUtils.mkdir_p(File.dirname(SNAPSHOT))
-    Dir.mktmpdir("build-", File.dirname(SNAPSHOT)) do |tmp|
+    FileUtils.mkdir_p(File.dirname(WORKER))
+    Dir.mktmpdir("build-", File.dirname(WORKER)) do |tmp|
       status, _, html = request("/", "HTTP_ACCEPT" => "text/html")
       raise "Cannot build from the anonymous homepage (HTTP #{status})" unless status == 200
       File.write(File.join(tmp, "input.html"), html)
@@ -32,10 +31,8 @@ module DiscourseTopicRender
         end
         raise "Renderer compilation failed" unless process.value.success?
       end
-      snapshot = File.join(tmp, "renderer.snapshot")
-      File.binwrite(snapshot, MiniRacer::Snapshot.new(File.read(worker)).dump)
-      # Running workers keep the snapshot they loaded.
-      File.rename(snapshot, SNAPSHOT)
+      # Running renderers keep the script they loaded.
+      File.rename(worker, WORKER)
     end
   end
 end

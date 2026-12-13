@@ -5,7 +5,7 @@ require_relative "file_store"
 
 module DiscourseTopicRender
   ROOT = File.expand_path("../..", __dir__)
-  SNAPSHOT = File.join(ROOT, "renderer", "renderer.snapshot")
+  WORKER = File.join(ROOT, "renderer", "worker.js")
   PENDING_KEY = "topic-render:pending"
   REVALIDATE_AFTER = 30.seconds
   # Marks in-process requests that collect renderer input, so they never show a preview.
@@ -19,7 +19,7 @@ module DiscourseTopicRender
   end
 
   def self.release
-    @release ||= File.mtime(SNAPSHOT).to_i.to_s
+    @release ||= File.mtime(WORKER).to_i.to_s
   rescue Errno::ENOENT
     nil
   end

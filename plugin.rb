@@ -8,10 +8,6 @@
 enabled_site_setting :topic_render_enabled
 register_asset "stylesheets/preview.scss"
 
-# Cuts the heap of each render by a third or more without slowing other V8 work.
-# Must run before any context exists.
-MiniRacer::Platform.set_flags!(:optimize_for_size)
-
 require_relative "lib/discourse_topic_render/cache"
 require_relative "lib/discourse_topic_render/preview"
 
