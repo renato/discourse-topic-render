@@ -69,8 +69,11 @@ class DiscourseTopicRender::Renderer
     nil
   end
 
+  # Renders run on one thread at the lowest priority, so requests on the host keep their CPU.
   def start
-    @input, @output, @process = Open3.popen2("node", SERVER, @worker, @idle.to_s, @deadline.to_s)
+    @input, @output, @process =
+      Open3.popen2("node", "--single-threaded", SERVER, @worker, @idle.to_s, @deadline.to_s)
+    Process.setpriority(Process::PRIO_PROCESS, @process.pid, 19)
     @pid = Process.pid
   end
 end
