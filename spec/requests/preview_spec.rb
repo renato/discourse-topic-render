@@ -18,6 +18,7 @@ RSpec.describe "Topic render previews", type: :request do
       "html_classes" => ["has-sidebar-page"],
       "body_classes" => %w[archetype-regular tag-"><b>],
       "sprite" => %(<svg><symbol id="far-heart"></symbol></svg>),
+      "critical_css" => %(.saved { content: "</style><b>"; }),
     }
   end
   let(:store) { DiscourseTopicRender::FileStore.new(@dir, ttl: 60, budget: 1.megabyte) }
@@ -45,11 +46,15 @@ RSpec.describe "Topic render previews", type: :request do
       store.write(variant, entry.to_json)
     end
 
-    it "shows it after the application root of an anonymous page" do
+    it "shows it with its own styles before the stylesheets of an anonymous page" do
       get post.topic.relative_url, headers: headers
 
       expect(response.headers["X-Topic-Render"]).to eq("hit")
-      preview = page.at_css("section#main + section[data-discourse-route-preview][inert]")
+      preview = page.at_css("section[data-discourse-route-preview][inert]")
+      expect(page.at_css("[data-discourse-route-preview] ~ discourse-assets")).to be_present
+      expect(page.at_css("[data-discourse-route-preview] ~ section#main")).to be_present
+      expect(preview.at_css("style").text).to include(%(.saved { content: "<\\/style><b>"; }))
+      expect(page.at_css("head link[rel=preload][as=style]")).to be_present
       expect(preview.at_css("p").text).to eq("Saved C:\\0 ação")
       expect(preview.at_css("div[hidden] symbol#far-heart")).to be_present
       expect(page.at_css("html")["class"].split).to include("has-sidebar-page")
@@ -83,7 +88,7 @@ RSpec.describe "Topic render previews", type: :request do
 
       get post.topic.relative_url, headers: headers
 
-      expect(page.at_css("section#main + [data-discourse-route-preview] p")).to be_present
+      expect(page.at_css("[data-discourse-route-preview] p")).to be_present
       expect(page.at_css('meta[name="discourse_current_homepage"]')["content"]).to eq("top")
       data = JSON.parse(page.at_css("#data-preloaded").text)
       expect(JSON.parse(data.fetch("currentUser")).fetch("id")).to eq(member.id)

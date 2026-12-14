@@ -1,4 +1,6 @@
 // Renders routes for the Ruby side, one request per line, until stdin closes or it sits idle.
+import { parse as parseSelectors } from "css-what";
+import { parse as parseStylesheet } from "cssomnom/parse";
 import { createHash } from "node:crypto";
 import {
   readdirSync,
@@ -13,6 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import vm from "node:vm";
 
 const [workerPath, idleSeconds, deadlineSeconds] = process.argv.slice(2);
+const CSSRULE_KEYFRAMES = 7;
 const source = readFileSync(workerPath, "utf8");
 // V8 accepts compiled code for any script of the same length, so the name carries the content.
 const cacheName = `${basename(workerPath)}.${createHash("sha256").update(source).digest("hex").slice(0, 16)}.cache`;
@@ -25,6 +28,8 @@ try {
 const worker = new vm.Script(source, { filename: "worker.js", cachedData });
 let cacheSaved = !!cachedData && !worker.cachedDataRejected;
 let idle;
+// Stylesheets of the last render by URL, which changes with their content.
+let stylesheets = new Map();
 
 // Saved after a render, so the next process also skips compiling what that render needed.
 function saveCache() {
@@ -50,7 +55,59 @@ function waitForWork() {
   idle = setTimeout(() => process.exit(0), Number(idleSeconds) * 1000);
 }
 
-async function render({ html, url, route, viewport }) {
+// A selector applies only if the page has every class and id it requires outside pseudo-classes.
+function applies(selectorText, used) {
+  try {
+    return parseSelectors(selectorText).some((selector) =>
+      selector.every(
+        ({ type, name, action, value }) =>
+          type !== "attribute" ||
+          (name === "class" && action === "element"
+            ? used.has(`.${value}`)
+            : name !== "id" || action !== "equals" || used.has(`#${value}`))
+      )
+    );
+  } catch {
+    return true;
+  }
+}
+
+function usedRules(rules, used) {
+  let css = "";
+  for (const rule of rules) {
+    if (rule.selectorText !== undefined) {
+      if (applies(rule.selectorText, used)) {
+        css += rule.cssText;
+      }
+    } else if (rule.cssRules && rule.type !== CSSRULE_KEYFRAMES) {
+      const inner = usedRules(rule.cssRules, used);
+      if (inner) {
+        css += `${rule.cssText.slice(0, rule.cssText.indexOf("{"))}{${inner}}`;
+      }
+    } else {
+      css += rule.cssText;
+    }
+  }
+  return css;
+}
+
+// The rules the page uses, so its preview can paint before the stylesheets arrive.
+function criticalCSS(links, used) {
+  const parsed = new Map();
+  let css = "";
+  for (const { href, media, css: text } of links) {
+    const sheet = stylesheets.get(href) || parseStylesheet(text);
+    parsed.set(href, sheet);
+    const rules = usedRules(sheet.cssRules, used);
+    if (rules) {
+      css += media === "all" ? rules : `@media ${media}{${rules}}`;
+    }
+  }
+  stylesheets = parsed;
+  return css;
+}
+
+async function render({ html, url, route, viewport, stylesheets: links }) {
   const page = vm.createContext({});
   worker.runInContext(page);
   page.initializeDOMRuntime();
@@ -62,7 +119,9 @@ async function render({ html, url, route, viewport }) {
     }
     await sleep(1);
   }
-  return page.serializeRoute(route);
+  const entry = JSON.parse(page.serializeRoute(route));
+  entry.critical_css = criticalCSS(links, new Set(page.usedSelectors()));
+  return JSON.stringify(entry);
 }
 
 waitForWork();

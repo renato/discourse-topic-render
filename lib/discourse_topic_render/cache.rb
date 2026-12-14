@@ -15,7 +15,7 @@ module DiscourseTopicRender
     tenant = Digest::SHA256.hexdigest(RailsMultisite::ConnectionManagement.current_db)
     root =
       ENV.fetch("DISCOURSE_RENDER_CACHE_DIR") { Rails.root.join("tmp", "discourse-topic-render") }
-    FileStore.new(File.join(root, "v3", tenant), ttl: 7.days.to_i, budget: 256.megabytes)
+    FileStore.new(File.join(root, "v4", tenant), ttl: 7.days.to_i, budget: 256.megabytes)
   end
 
   def self.release
@@ -40,6 +40,19 @@ module DiscourseTopicRender
     doc.css("[nonce]").each { |element| element.remove_attribute("nonce") }
     doc.at_css('meta[name="discourse-track-view-session-id"]')&.remove
     Digest::SHA256.hexdigest(doc.to_html)
+  end
+
+  # The stylesheets the page links, in order, with their contents.
+  def self.stylesheets(html)
+    Nokogiri
+      .HTML5(html)
+      .css("discourse-assets-stylesheets link[rel=stylesheet]")
+      .map do |link|
+        path = URI(link["href"]).path.delete_prefix(Discourse.base_path)
+        status, _, css = request(path, "HTTP_ACCEPT" => "text/css")
+        raise "Cannot read stylesheet #{path} (HTTP #{status})" unless status == 200
+        { href: link["href"], media: link["media"].presence || "all", css: css }
+      end
   end
 
   def self.skip_key(variant)

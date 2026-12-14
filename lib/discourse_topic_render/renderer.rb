@@ -22,12 +22,13 @@ class DiscourseTopicRender::Renderer
   end
 
   # Boots the app on the given page and returns the preview entry as JSON.
-  def render(html:, route:, device:)
+  def render(html:, route:, device:, stylesheets:)
     request = {
       html: html,
       url: Discourse.base_url + route,
       route: route,
       viewport: VIEWPORTS.fetch(device),
+      stylesheets: stylesheets,
     }.to_json
     @lock.synchronize do
       response = exchange(request) || (stop && exchange(request))

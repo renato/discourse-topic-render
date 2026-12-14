@@ -84,6 +84,7 @@ module DiscourseTopicRender
     def initialize(entry)
       @fragment = entry.fetch("fragment").to_s
       @sprite = entry.fetch("sprite").to_s
+      @css = entry.fetch("critical_css").to_s
       @saved = {
         "html" => Array(entry.fetch("html_classes")),
         "body" => Array(entry.fetch("body_classes")),
@@ -104,9 +105,10 @@ module DiscourseTopicRender
           "data-html-classes" => @added["html"]&.join(" "),
           "data-body-classes" => @added["body"]&.join(" "),
         }.filter_map { |name, value| %(#{name}="#{ERB::Util.html_escape(value)}") if value }
-      # The icon subset comes first so icons paint with the fragment, and leaves with the preview.
+      # The preview carries the rules it paints with; the first hides it from visitors without scripts.
+      css = "@media (scripting: none){[data-discourse-route-preview]{display:none}}#{@css}"
       <<~HTML.html_safe
-        <section #{attributes.join(" ")} inert><div hidden>#{@sprite}</div>#{@fragment}</section>
+        <section #{attributes.join(" ")} inert><style>#{css.gsub("</", "<\\/")}</style><div hidden>#{@sprite}</div>#{@fragment}</section>
       HTML
     end
   end

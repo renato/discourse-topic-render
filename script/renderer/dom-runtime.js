@@ -290,6 +290,17 @@ function boot(html, url, viewport) {
     })
     .catch(record);
 }
+// The classes and ids of the rendered route and the elements its layout classes go on.
+function usedSelectors() {
+  const used = new Set();
+  for (const el of document.querySelectorAll(
+    "html, body, #main, #main [class], #main [id]"
+  )) {
+    for (const name of el.classList) used.add("." + name);
+    if (el.id) used.add("#" + el.id);
+  }
+  return [...used];
+}
 function serializeRoute(route) {
   const root = document.getElementById("main");
   const owner = window.Discourse;

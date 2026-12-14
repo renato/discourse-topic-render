@@ -47,10 +47,13 @@ RSpec.describe DiscourseTopicRender do
     end
 
     it "renders the anonymous page without a preview and frees the render slot" do
-      allow(renderer).to receive(:render) do |html:, route:, device:|
+      allow(renderer).to receive(:render) do |html:, route:, device:, stylesheets:|
         expect(html).to include(post.topic.title)
         expect(html).not_to include("data-discourse-route-preview")
         expect([route, device]).to eq([post.topic.relative_url, "desktop"])
+        own = stylesheets.find { |sheet| sheet[:href].include?("/discourse-topic-render_") }
+        expect(own).to include(media: "all")
+        expect(own[:css]).to include("data-discourse-route-preview")
         '{"fragment":"new"}'
       end
 

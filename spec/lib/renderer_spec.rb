@@ -16,6 +16,9 @@ RSpec.describe DiscourseTopicRender::Renderer do
         if (page.html === "fail") throw new Error("the page failed");
         return page.html !== "stall" && ++page.ticks > 2;
       }
+      function usedSelectors() {
+        return [".used", "#main"];
+      }
       function serializeRoute(route) {
         return JSON.stringify({ route, url: page.url, width: page.width, ticks: page.ticks });
       }
@@ -34,21 +37,44 @@ RSpec.describe DiscourseTopicRender::Renderer do
   it "renders each route in a fresh page of one process" do
     allow(Open3).to receive(:popen2).and_call_original
 
-    first = renderer.render(html: "ok", route: "/latest", device: "desktop")
-    second = renderer.render(html: "ok", route: "/categories", device: "mobile")
+    first = renderer.render(html: "ok", route: "/latest", device: "desktop", stylesheets: [])
+    second = renderer.render(html: "ok", route: "/categories", device: "mobile", stylesheets: [])
 
     expect(JSON.parse(first)).to eq(
       "route" => "/latest",
       "url" => "#{Discourse.base_url}/latest",
       "width" => described_class::VIEWPORTS.dig("desktop", "width"),
       "ticks" => 3,
+      "critical_css" => "",
     )
     expect(JSON.parse(second)).to include("route" => "/categories", "ticks" => 3)
     expect(Open3).to have_received(:popen2).once
   end
 
+  it "keeps the stylesheet rules the rendered page uses" do
+    stylesheets = [
+      { href: "/common.css", media: "all", css: <<~CSS },
+          .used { color: red; }
+          .unused { color: blue; }
+          .used > .missing { margin: 0; }
+          #main a[href$=".pdf"]:not(.gone), .missing { margin: 1px; }
+          @media (min-width: 1px) { .unused { color: green; } .used { color: black; } }
+          @font-face { font-family: Inter; src: url("/inter.woff2"); }
+          @keyframes spin { to { rotate: 1turn; } }
+        CSS
+      { href: "/dark.css", media: "(prefers-color-scheme: dark)", css: ".unused { color: red; }" },
+    ]
+
+    entry = renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: stylesheets)
+
+    css = JSON.parse(entry).fetch("critical_css")
+    expect(css).to include(".used { color: red; }", ":not(.gone)", "@media (min-width: 1px)")
+    expect(css).to include(".used { color: black; }", "@font-face", "@keyframes spin")
+    expect(css).not_to include(".unused", "prefers-color-scheme", "margin: 0")
+  end
+
   it "starts later processes from the compiled script of the same code only" do
-    renderer.render(html: "ok", route: "/latest", device: "desktop")
+    renderer.render(html: "ok", route: "/latest", device: "desktop", stylesheets: [])
     renderer.stop
     expect(Dir["#{worker.path}.*.cache"].size).to eq(1)
 
@@ -57,35 +83,45 @@ RSpec.describe DiscourseTopicRender::Renderer do
     expect(changed.bytesize).to eq(source.bytesize)
     File.write(worker.path, changed)
 
-    entry = described_class.new(worker.path).render(html: "ok", route: "/", device: "desktop")
+    entry =
+      described_class.new(worker.path).render(
+        html: "ok",
+        route: "/",
+        device: "desktop",
+        stylesheets: [],
+      )
     expect(JSON.parse(entry)).to include("ticks" => "ok")
   end
 
   it "starts a new process once the previous one has gone idle" do
     allow(Open3).to receive(:popen2).and_call_original
-    renderer.render(html: "ok", route: "/latest", device: "desktop")
+    renderer.render(html: "ok", route: "/latest", device: "desktop", stylesheets: [])
 
     sleep 0.8
 
-    expect(renderer.render(html: "ok", route: "/latest", device: "desktop")).to include("/latest")
+    expect(
+      renderer.render(html: "ok", route: "/latest", device: "desktop", stylesheets: []),
+    ).to include("/latest")
     expect(Open3).to have_received(:popen2).twice
   end
 
   it "reports a page that fails or never renders" do
-    expect { renderer.render(html: "fail", route: "/", device: "desktop") }.to raise_error(
-      /the page failed/,
-    )
-    expect { renderer.render(html: "stall", route: "/", device: "desktop") }.to raise_error(
-      /render deadline/,
-    )
+    expect {
+      renderer.render(html: "fail", route: "/", device: "desktop", stylesheets: [])
+    }.to raise_error(/the page failed/)
+    expect {
+      renderer.render(html: "stall", route: "/", device: "desktop", stylesheets: [])
+    }.to raise_error(/render deadline/)
   end
 
   it "stops a render that blocks the process and recovers" do
     stub_const(described_class, "STARTUP", 1) do
-      expect { renderer.render(html: "hang", route: "/", device: "desktop") }.to raise_error(
-        /render deadline/,
-      )
-      expect(renderer.render(html: "ok", route: "/latest", device: "desktop")).to include("/latest")
+      expect {
+        renderer.render(html: "hang", route: "/", device: "desktop", stylesheets: [])
+      }.to raise_error(/render deadline/)
+      expect(
+        renderer.render(html: "ok", route: "/latest", device: "desktop", stylesheets: []),
+      ).to include("/latest")
     end
   end
 end

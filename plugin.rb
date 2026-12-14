@@ -23,8 +23,15 @@ register_modifier(:include_splash_screen) do |include_splash, controller|
   include_splash && !DiscourseTopicRender::Preview.for(controller)
 end
 
-register_html_builder("server:after-main") do |controller|
+# The preview comes before the stylesheets, so it paints with its own rules while they load.
+register_html_builder("server:before-stylesheets") do |controller|
   DiscourseTopicRender::Preview.for(controller)&.markup
+end
+
+register_html_builder("server:before-head-close") do |controller|
+  if DiscourseTopicRender::Preview.for(controller)
+    controller.view_context.render(partial: "common/discourse_preload_stylesheet")
+  end
 end
 
 after_initialize { require_relative "app/jobs/regular/build_topic_render" }
