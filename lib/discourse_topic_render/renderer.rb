@@ -71,9 +71,18 @@ class DiscourseTopicRender::Renderer
   end
 
   # Renders run on one thread at the lowest priority, so requests on the host keep their CPU.
+  # Without a heap limit V8 collects late and holds about twice the memory, for no speed gain.
   def start
     @input, @output, @process =
-      Open3.popen2("node", "--single-threaded", SERVER, @worker, @idle.to_s, @deadline.to_s)
+      Open3.popen2(
+        "node",
+        "--single-threaded",
+        "--max-old-space-size=384",
+        SERVER,
+        @worker,
+        @idle.to_s,
+        @deadline.to_s,
+      )
     Process.setpriority(Process::PRIO_PROCESS, @process.pid, 19)
     @pid = Process.pid
   end
