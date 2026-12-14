@@ -291,7 +291,7 @@ function boot(html, url, viewport) {
     .catch(record);
 }
 // The classes and ids of the rendered route and the elements its layout classes go on.
-function usedSelectors() {
+function usedTokens() {
   const used = new Set();
   for (const el of document.querySelectorAll(
     "html, body, #main, #main [class], #main [id]"

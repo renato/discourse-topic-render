@@ -1,5 +1,5 @@
 // Renders routes for the Ruby side, one request per line, until stdin closes or it sits idle.
-import { parse as parseSelectors } from "css-what";
+import { parse as parseSelectors, stringify as stringifySelectors } from "css-what";
 import { parse as parseStylesheet } from "cssomnom/parse";
 import { createHash } from "node:crypto";
 import {
@@ -15,6 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import vm from "node:vm";
 
 const [workerPath, idleSeconds, deadlineSeconds] = process.argv.slice(2);
+const CSSRULE_STYLE = 1;
 const CSSRULE_KEYFRAMES = 7;
 const source = readFileSync(workerPath, "utf8");
 // V8 accepts compiled code for any script of the same length, so the name carries the content.
@@ -55,29 +56,44 @@ function waitForWork() {
   idle = setTimeout(() => process.exit(0), Number(idleSeconds) * 1000);
 }
 
-// A selector applies only if the page has every class and id it requires outside pseudo-classes.
-function applies(selectorText, used) {
+// Never matches an element, but counts as an id.
+const [[RAISE]] = parseSelectors(":not(#\\#)");
+
+// The selectors the page can match: every class and id they require outside pseudo-classes
+// is on the page. Each is raised by one id, so the preview keeps its rules over the same rules
+// in stylesheets that arrive while others load; it holds every rule that can match it, so their
+// order among themselves still decides.
+function usedSelectors(selectorText, used) {
+  let selectors;
   try {
-    return parseSelectors(selectorText).some((selector) =>
-      selector.every(
-        ({ type, name, action, value }) =>
-          type !== "attribute" ||
-          (name === "class" && action === "element"
-            ? used.has(`.${value}`)
-            : name !== "id" || action !== "equals" || used.has(`#${value}`))
-      )
-    );
+    selectors = parseSelectors(selectorText);
   } catch {
-    return true;
+    return "";
   }
+  const applicable = selectors.filter((selector) =>
+    selector.every(
+      ({ type, name, action, value }) =>
+        type !== "attribute" ||
+        (name === "class" && action === "element"
+          ? used.has(`.${value}`)
+          : name !== "id" || action !== "equals" || used.has(`#${value}`))
+    )
+  );
+  return stringifySelectors(
+    applicable.map((selector) => {
+      const end = selector.findIndex(({ type }) => type === "pseudo-element");
+      return selector.toSpliced(end < 0 ? selector.length : end, 0, RAISE);
+    })
+  );
 }
 
 function usedRules(rules, used) {
   let css = "";
   for (const rule of rules) {
-    if (rule.selectorText !== undefined) {
-      if (applies(rule.selectorText, used)) {
-        css += rule.cssText;
+    if (rule.type === CSSRULE_STYLE) {
+      const selectors = usedSelectors(rule.selectorText, used);
+      if (selectors) {
+        css += `${selectors}{${rule.style.cssText}}`;
       }
     } else if (rule.cssRules && rule.type !== CSSRULE_KEYFRAMES) {
       const inner = usedRules(rule.cssRules, used);
@@ -120,7 +136,7 @@ async function render({ html, url, route, viewport, stylesheets: links }) {
     await sleep(1);
   }
   const entry = JSON.parse(page.serializeRoute(route));
-  entry.critical_css = criticalCSS(links, new Set(page.usedSelectors()));
+  entry.critical_css = criticalCSS(links, new Set(page.usedTokens()));
   return JSON.stringify(entry);
 }
 

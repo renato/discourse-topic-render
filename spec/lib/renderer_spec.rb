@@ -16,7 +16,7 @@ RSpec.describe DiscourseTopicRender::Renderer do
         if (page.html === "fail") throw new Error("the page failed");
         return page.html !== "stall" && ++page.ticks > 2;
       }
-      function usedSelectors() {
+      function usedTokens() {
         return [".used", "#main"];
       }
       function serializeRoute(route) {
@@ -51,13 +51,14 @@ RSpec.describe DiscourseTopicRender::Renderer do
     expect(Open3).to have_received(:popen2).once
   end
 
-  it "keeps the stylesheet rules the rendered page uses" do
+  it "keeps the stylesheet rules the rendered page can use, ahead of the same rules" do
     stylesheets = [
       { href: "/common.css", media: "all", css: <<~CSS },
           .used { color: red; }
           .unused { color: blue; }
           .used > .missing { margin: 0; }
           #main a[href$=".pdf"]:not(.gone), .missing { margin: 1px; }
+          .used::before { content: "x"; }
           @media (min-width: 1px) { .unused { color: green; } .used { color: black; } }
           @font-face { font-family: Inter; src: url("/inter.woff2"); }
           @keyframes spin { to { rotate: 1turn; } }
@@ -68,9 +69,12 @@ RSpec.describe DiscourseTopicRender::Renderer do
     entry = renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: stylesheets)
 
     css = JSON.parse(entry).fetch("critical_css")
-    expect(css).to include(".used { color: red; }", ":not(.gone)", "@media (min-width: 1px)")
-    expect(css).to include(".used { color: black; }", "@font-face", "@keyframes spin")
-    expect(css).not_to include(".unused", "prefers-color-scheme", "margin: 0")
+    expect(css).to start_with('.used:not(#\#){color: red;}')
+    expect(css).to include('#main a[href$=".pdf"]:not(.gone):not(#\#){margin: 1px;}')
+    expect(css).to include('.used:not(#\#)::before{content: "x";}')
+    expect(css).to include('@media (min-width: 1px) {.used:not(#\#){color: black;}}')
+    expect(css).to include("@font-face", "@keyframes spin")
+    expect(css).not_to include(".unused", ".missing", "prefers-color-scheme")
   end
 
   it "starts later processes from the compiled script of the same code only" do
