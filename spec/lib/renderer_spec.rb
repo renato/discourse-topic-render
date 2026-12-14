@@ -11,6 +11,7 @@ RSpec.describe DiscourseTopicRender::Renderer do
       function boot(html, url, viewport) {
         page = { html, url, width: viewport.width, ticks: 0 };
         while (html === "hang") {}
+        if (html === "reject") Promise.reject(new Error("a lazy module is missing"));
       }
       function tick(route) {
         if (page.html === "fail") throw new Error("the page failed");
@@ -49,6 +50,12 @@ RSpec.describe DiscourseTopicRender::Renderer do
     )
     expect(JSON.parse(second)).to include("route" => "/categories", "ticks" => 3)
     expect(Open3).to have_received(:popen2).once
+  end
+
+  it "renders pages that leave a promise rejection unhandled, as browsers do" do
+    entry = renderer.render(html: "reject", route: "/t/1", device: "desktop", stylesheets: [])
+
+    expect(JSON.parse(entry)).to include("route" => "/t/1", "ticks" => 3)
   end
 
   it "keeps the stylesheet rules the rendered page can use, ahead of the same rules" do

@@ -29,6 +29,9 @@ try {
 const worker = new vm.Script(source, { filename: "worker.js", cachedData });
 let cacheSaved = !!cachedData && !worker.cachedDataRejected;
 let idle;
+
+// Browsers only report these, and pages leave some, such as lazy modules the build did not bundle.
+process.on("unhandledRejection", () => {});
 // Stylesheets of the last render by URL, which changes with their content.
 let stylesheets = new Map();
 
