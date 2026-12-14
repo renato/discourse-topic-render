@@ -76,30 +76,49 @@ const chunks = [
   "function initializeDOMRuntime(){",
   shims.outputFiles[0].text,
   "}",
-  "const factories=Object.create(null),classics=Object.create(null);",
+  "const factories=Object.create(null),classics=Object.create(null),graph=Object.create(null);",
 ];
 await init;
+const PRELOAD = "await window.moduleBroker.load(";
+// Core emits this await first in plugin and theme code; factories are synchronous, so it moves to the graph.
+function liftPreload(body) {
+  const start = body.indexOf(PRELOAD);
+  if (start === -1) return [body, []];
+  const open = start + PRELOAD.length;
+  const close = body.indexOf("])", open) + 1;
+  return [body.slice(0, start) + "void 0" + body.slice(close + 1), JSON.parse(body.slice(open, close))];
+}
 for (const url of modules) {
-  const body = await source(url);
+  const [body, preload] = liftPreload(await source(url));
   const key = JSON.stringify(url);
   if (url.includes("/extra-locales/")) {
     chunks.push(`factories[${key}] = function(){${body}\n};`);
     continue;
   }
-  for (const entry of parse(body)[0]) {
+  const entries = parse(body)[0];
+  const deps = [];
+  for (const entry of entries) {
     if (!entry.n || entry.t === 3) continue;
     const name = entry.n;
-    modules.add(
-      urlOf(
-        imports[name] ||
-          imports[new URL(name, url).href] ||
-          imports[new URL(name, url).pathname] ||
-          name,
-        url
-      )
+    const resolved = urlOf(
+      imports[name] ||
+        imports[new URL(name, url).href] ||
+        imports[new URL(name, url).pathname] ||
+        name,
+      url
     );
+    modules.add(resolved);
+    if (entry.t === 1) deps.push(resolved);
   }
-  const { code } = await transform(body, {
+  // Dynamic imports go through the runtime, which first loads what core modules the target awaits.
+  let rewritten = body;
+  for (const entry of entries.filter((e) => e.t === 2).reverse()) {
+    rewritten = rewritten.slice(0, entry.ss) + "__import" + rewritten.slice(entry.d);
+  }
+  if (deps.length || preload.length) {
+    chunks.push(`graph[${key}] = ${JSON.stringify([deps, preload])};`);
+  }
+  const { code } = await transform(rewritten, {
     format: "cjs",
     target: "es2022",
     supported: { "dynamic-import": false },
@@ -112,7 +131,7 @@ for (const url of modules) {
     minifyWhitespace: true,
   });
   chunks.push(
-    `factories[${key}] = function(require,module,exports,__meta){${code}\n};`
+    `factories[${key}] = function(require,module,exports,__meta,__import){${code}\n};`
   );
 }
 for (const url of classics)

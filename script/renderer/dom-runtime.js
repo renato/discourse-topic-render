@@ -255,11 +255,30 @@ function boot(html, url, viewport) {
     if (!f) throw Error("missing module " + u);
     const m = { exports: {} };
     mods.set(u, m);
-    f((k) => load(resolve(k, u)), m, m.exports, {
-      url: u,
-      resolve: (k) => resolve(k, u),
-    });
+    f(
+      (k) => load(resolve(k, u)),
+      m,
+      m.exports,
+      { url: u, resolve: (k) => resolve(k, u) },
+      (k) => loadAsync(resolve(k, u))
+    );
     return m.exports;
+  }
+  // Loads the core modules a module and its static imports await before they run.
+  async function loadAsync(u) {
+    const names = new Set(),
+      seen = new Set(),
+      stack = [u];
+    while (stack.length) {
+      const v = stack.pop();
+      if (seen.has(v) || mods.has(v)) continue;
+      seen.add(v);
+      const [deps = [], preload = []] = graph[v] || [];
+      for (const name of preload) names.add(name);
+      stack.push(...deps);
+    }
+    if (names.size) await w.moduleBroker.load([...names]);
+    return load(u);
   }
   new w.MutationObserver((rs) => {
     for (const r of rs)
