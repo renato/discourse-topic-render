@@ -32,7 +32,8 @@ let idle;
 
 // Browsers only report these, and pages leave some, such as lazy modules the build did not bundle.
 process.on("unhandledRejection", () => {});
-// Stylesheets of the last render by URL, which changes with their content.
+// Stylesheets of the last render by URL, which changes with their content. The Ruby side
+// only sends the text of the others.
 let stylesheets = new Map();
 
 // Saved after a render, so the next process also skips compiling what that render needed.
@@ -115,7 +116,13 @@ function criticalCSS(links, used) {
   const parsed = new Map();
   let css = "";
   for (const { href, media, css: text } of links) {
-    const sheet = stylesheets.get(href) || parseStylesheet(text);
+    let sheet = stylesheets.get(href);
+    if (!sheet) {
+      if (typeof text !== "string") {
+        throw new Error(`Stylesheet ${href} was not sent`);
+      }
+      sheet = parseStylesheet(text);
+    }
     parsed.set(href, sheet);
     const rules = usedRules(sheet.cssRules, used);
     if (rules) {

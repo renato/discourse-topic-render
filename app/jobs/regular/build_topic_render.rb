@@ -11,6 +11,7 @@ module Jobs
     end
 
     def execute(args)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       return unless SiteSetting.topic_render_enabled
       route = args[:route]
       status, _, html = DiscourseTopicRender.request(route, args[:headers])
@@ -35,7 +36,13 @@ module Jobs
       Discourse.redis.setex(DiscourseTopicRender.skip_key(args[:variant]), 300, "1")
       Discourse.warn_exception(error, message: "Topic render failed", env: { route: route })
     ensure
-      Discourse.redis.del(DiscourseTopicRender::PENDING_KEY)
+      # Holding the slot as long as the job took leaves renders half the time, however many visits ask.
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      Discourse.redis.set(
+        DiscourseTopicRender::PENDING_KEY,
+        "1",
+        px: (elapsed * 1000).ceil.clamp(1..),
+      )
     end
   end
 end

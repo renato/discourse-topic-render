@@ -46,14 +46,16 @@ RSpec.describe DiscourseTopicRender do
       Discourse.redis.set(DiscourseTopicRender::PENDING_KEY, "1")
     end
 
-    it "renders the anonymous page without a preview and frees the render slot" do
+    it "renders the anonymous page without a preview and holds the render slot as long" do
       allow(renderer).to receive(:render) do |html:, route:, device:, stylesheets:|
         expect(html).to include(post.topic.title)
         expect(html).not_to include("data-discourse-route-preview")
         expect([route, device]).to eq([post.topic.relative_url, "desktop"])
         own = stylesheets.find { |sheet| sheet[:href].include?("/discourse-topic-render_") }
         expect(own).to include(media: "all")
-        expect(own[:css]).to include("data-discourse-route-preview")
+        expect(DiscourseTopicRender.stylesheet(own[:href])).to include(
+          "data-discourse-route-preview",
+        )
         '{"fragment":"new"}'
       end
 
@@ -62,7 +64,7 @@ RSpec.describe DiscourseTopicRender do
       expect(renderer).to have_received(:render)
       data, = @store.read(variant)
       expect(JSON.parse(data)).to include("fragment" => "new")
-      expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
+      expect(Discourse.redis.pttl(DiscourseTopicRender::PENDING_KEY)).to be > 0
     end
 
     it "keeps the saved preview without rendering while the page stays the same" do
@@ -84,13 +86,13 @@ RSpec.describe DiscourseTopicRender do
       expect(renderer).to have_received(:render).twice
     end
 
-    it "backs off a failed render and frees the render slot" do
+    it "backs off a failed render" do
       allow(renderer).to receive(:render).and_raise("render deadline")
 
       described_class.new.execute(args)
 
       expect(Discourse.redis.ttl(DiscourseTopicRender.skip_key(variant))).to be_between(1, 300)
-      expect(Discourse.redis.get(DiscourseTopicRender::PENDING_KEY)).to be_nil
+      expect(Discourse.redis.pttl(DiscourseTopicRender::PENDING_KEY)).to be > 0
     end
   end
 end

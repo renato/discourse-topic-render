@@ -27,7 +27,19 @@ RSpec.describe DiscourseTopicRender::Renderer do
     file.close
     file
   end
-  let(:renderer) { described_class.new(worker.path, deadline: 1, idle: 0.3) }
+  let(:stylesheets) { {} }
+  let(:fetched) { [] }
+  let(:renderer) do
+    described_class.new(
+      worker.path,
+      deadline: 1,
+      idle: 0.3,
+      stylesheet: ->(href) do
+        fetched << href
+        stylesheets.fetch(href)
+      end,
+    )
+  end
 
   after do
     renderer.stop
@@ -59,21 +71,23 @@ RSpec.describe DiscourseTopicRender::Renderer do
   end
 
   it "keeps the stylesheet rules the rendered page can use, ahead of the same rules" do
-    stylesheets = [
-      { href: "/common.css", media: "all", css: <<~CSS },
-          .used { color: red; }
-          .unused { color: blue; }
-          .used > .missing { margin: 0; }
-          #main a[href$=".pdf"]:not(.gone), .missing { margin: 1px; }
-          .used::before { content: "x"; }
-          @media (min-width: 1px) { .unused { color: green; } .used { color: black; } }
-          @font-face { font-family: Inter; src: url("/inter.woff2"); }
-          @keyframes spin { to { rotate: 1turn; } }
-        CSS
-      { href: "/dark.css", media: "(prefers-color-scheme: dark)", css: ".unused { color: red; }" },
+    stylesheets["/common.css"] = <<~CSS
+      .used { color: red; }
+      .unused { color: blue; }
+      .used > .missing { margin: 0; }
+      #main a[href$=".pdf"]:not(.gone), .missing { margin: 1px; }
+      .used::before { content: "x"; }
+      @media (min-width: 1px) { .unused { color: green; } .used { color: black; } }
+      @font-face { font-family: Inter; src: url("/inter.woff2"); }
+      @keyframes spin { to { rotate: 1turn; } }
+    CSS
+    stylesheets["/dark.css"] = ".unused { color: red; }"
+    links = [
+      { href: "/common.css", media: "all" },
+      { href: "/dark.css", media: "(prefers-color-scheme: dark)" },
     ]
 
-    entry = renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: stylesheets)
+    entry = renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: links)
 
     css = JSON.parse(entry).fetch("critical_css")
     expect(css).to start_with('.used:not(#\#){color: red;}')
@@ -82,6 +96,22 @@ RSpec.describe DiscourseTopicRender::Renderer do
     expect(css).to include('@media (min-width: 1px) {.used:not(#\#){color: black;}}')
     expect(css).to include("@font-face", "@keyframes spin")
     expect(css).not_to include(".unused", ".missing", "prefers-color-scheme")
+  end
+
+  it "sends each stylesheet once to a process" do
+    stylesheets.merge!("/a.css" => ".used { color: red; }", "/b.css" => "#main { margin: 0; }")
+    a = { href: "/a.css", media: "all" }
+    b = { href: "/b.css", media: "all" }
+
+    first = renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: [a])
+    second = renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: [a, b])
+    expect(fetched).to eq(%w[/a.css /b.css])
+    expect(JSON.parse(first)["critical_css"]).to include("color: red")
+    expect(JSON.parse(second)["critical_css"]).to include("color: red", "margin: 0")
+
+    renderer.stop
+    renderer.render(html: "ok", route: "/", device: "desktop", stylesheets: [a])
+    expect(fetched).to eq(%w[/a.css /b.css /a.css])
   end
 
   it "starts later processes from the compiled script of the same code only" do

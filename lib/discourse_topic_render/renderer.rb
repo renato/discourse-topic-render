@@ -14,10 +14,16 @@ class DiscourseTopicRender::Renderer
   # Time to start Node and compile the worker before the first render begins.
   STARTUP = 5
 
-  def initialize(worker, deadline: DEADLINE, idle: IDLE)
+  def initialize(
+    worker,
+    deadline: DEADLINE,
+    idle: IDLE,
+    stylesheet: DiscourseTopicRender.method(:stylesheet)
+  )
     @worker = worker
     @deadline = deadline
     @idle = idle
+    @stylesheet = stylesheet
     @lock = Mutex.new
   end
 
@@ -28,12 +34,15 @@ class DiscourseTopicRender::Renderer
       url: Discourse.base_url + route,
       route: route,
       viewport: VIEWPORTS.fetch(device),
-      stylesheets: stylesheets,
-    }.to_json
+    }
     @lock.synchronize do
-      response = exchange(request) || (stop && exchange(request))
+      response = exchange(request, stylesheets) || (stop && exchange(request, stylesheets))
       raise "Renderer exited during the render" unless response
-      raise response["error"] if response["error"]
+      if response["error"]
+        @sent = Set.new
+        raise response["error"]
+      end
+      @sent = stylesheets.to_set { it[:href] }
       response.fetch("entry")
     end
   end
@@ -55,10 +64,15 @@ class DiscourseTopicRender::Renderer
   private
 
   # Returns nil when the process had already gone idle, so the caller can start another.
-  def exchange(request)
+  def exchange(request, stylesheets)
     stop if @pid == Process.pid && !@process.alive?
     start if @pid != Process.pid
-    @input.puts(request)
+    # The process keeps the stylesheets of its last render, which their URLs identify.
+    links =
+      stylesheets.map do |sheet|
+        @sent.include?(sheet[:href]) ? sheet : sheet.merge(css: @stylesheet.call(sheet[:href]))
+      end
+    @input.puts(request.merge(stylesheets: links).to_json)
     @input.flush
     unless @output.wait_readable(@deadline + STARTUP)
       stop
@@ -85,5 +99,6 @@ class DiscourseTopicRender::Renderer
       )
     Process.setpriority(Process::PRIO_PROCESS, @process.pid, 19)
     @pid = Process.pid
+    @sent = Set.new
   end
 end

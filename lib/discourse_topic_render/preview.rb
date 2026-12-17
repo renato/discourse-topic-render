@@ -27,7 +27,7 @@ module DiscourseTopicRender
       helper = Middleware::AnonymousCache::Helper.new(request.env)
       return if helper.is_crawler? || helper.key_is_old_browser?
 
-      route = request.path.delete_prefix(Discourse.base_path).presence || "/"
+      route = route_for(controller)
       variant = DiscourseTopicRender.variant(helper, route)
       data, written_at = DiscourseTopicRender.store.read(variant)
       stale =
@@ -59,6 +59,22 @@ module DiscourseTopicRender
         )
     end
 
+    # One route per page of posts, so visits cannot ask for unlimited renders of a topic.
+    def self.route_for(controller)
+      request = controller.request
+      path =
+        ActionDispatch::Journey::Router::Utils.normalize_path(
+          request.path.delete_prefix(Discourse.base_path),
+        )
+      post_number = request.path_parameters[:post_number]
+      return path if controller.controller_name != "topics" || post_number.blank?
+
+      highest = Topic.where(id: request.path_parameters[:topic_id]).pick(:highest_post_number).to_i
+      number = post_number.to_i.clamp(1, [highest, 1].max)
+      first = (number - 1) / TopicView.chunk_size * TopicView.chunk_size + 1
+      path.delete_suffix("/#{post_number}") + (first > 1 ? "/#{first}" : "")
+    end
+
     def self.schedule(env, helper, route, variant)
       redis = Discourse.redis
       return false if redis.get(DiscourseTopicRender.skip_key(variant))
@@ -79,7 +95,7 @@ module DiscourseTopicRender
       true
     end
 
-    private_class_method :find, :eligible?, :schedule
+    private_class_method :find, :eligible?, :route_for, :schedule
 
     def initialize(entry)
       @fragment = entry.fetch("fragment").to_s

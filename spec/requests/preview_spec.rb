@@ -125,6 +125,22 @@ RSpec.describe "Topic render previews", type: :request do
     expect(page.at_css("[data-discourse-route-preview]")).to be_nil
   end
 
+  it "schedules one render per page of posts, whatever form the URL takes" do
+    post.topic.update_columns(highest_post_number: 50)
+    url = post.topic.relative_url
+    {
+      "#{url}/37" => "#{url}/21",
+      "#{url}/999" => "#{url}/41",
+      "#{url}/0007/" => url,
+      "/latest/" => "/latest",
+    }.each do |path, route|
+      Discourse.redis.del(DiscourseTopicRender::PENDING_KEY)
+      expect_enqueued_with(job: :build_topic_render, args: { route: route }) do
+        get path, headers: headers
+      end
+    end
+  end
+
   it "only schedules renders for pages whose data the page preloads" do
     expect_not_enqueued_with(job: :build_topic_render) do
       get "/u/#{member.username}", headers: headers

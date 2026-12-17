@@ -42,17 +42,19 @@ module DiscourseTopicRender
     Digest::SHA256.hexdigest(doc.to_html)
   end
 
-  # The stylesheets the page links, in order, with their contents.
+  # The stylesheets the page links, in order.
   def self.stylesheets(html)
     Nokogiri
       .HTML5(html)
       .css("discourse-assets-stylesheets link[rel=stylesheet]")
-      .map do |link|
-        path = URI(link["href"]).path.delete_prefix(Discourse.base_path)
-        status, _, css = request(path, "HTTP_ACCEPT" => "text/css")
-        raise "Cannot read stylesheet #{path} (HTTP #{status})" unless status == 200
-        { href: link["href"], media: link["media"].presence || "all", css: css }
-      end
+      .map { |link| { href: link["href"], media: link["media"].presence || "all" } }
+  end
+
+  def self.stylesheet(href)
+    path = URI(href).path.delete_prefix(Discourse.base_path)
+    status, _, css = request(path, "HTTP_ACCEPT" => "text/css")
+    raise "Cannot read stylesheet #{path} (HTTP #{status})" unless status == 200
+    css
   end
 
   def self.skip_key(variant)
