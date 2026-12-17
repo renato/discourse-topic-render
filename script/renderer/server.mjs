@@ -67,13 +67,7 @@ const [[RAISE]] = parseSelectors(":not(#\\#)");
 // is on the page. Each is raised by one id, so the preview keeps its rules over the same rules
 // in stylesheets that arrive while others load; it holds every rule that can match it, so their
 // order among themselves still decides.
-function usedSelectors(selectorText, used) {
-  let selectors;
-  try {
-    selectors = parseSelectors(selectorText);
-  } catch {
-    return "";
-  }
+function usedSelectors(selectors, used) {
   const applicable = selectors.filter((selector) =>
     selector.every(
       ({ type, name, action, value }) =>
@@ -91,21 +85,42 @@ function usedSelectors(selectorText, used) {
   );
 }
 
+// A stylesheet's rules with their selectors parsed and their text serialized, which renders
+// then reuse while the stylesheet stays the same.
+function prepareRules(rules) {
+  return Array.from(rules, (rule) => {
+    if (rule.type === CSSRULE_STYLE) {
+      let selectors = [];
+      try {
+        selectors = parseSelectors(rule.selectorText);
+      } catch {}
+      return { selectors, declarations: rule.style.cssText };
+    } else if (rule.cssRules && rule.type !== CSSRULE_KEYFRAMES) {
+      const text = rule.cssText;
+      return {
+        prelude: text.slice(0, text.indexOf("{")),
+        rules: prepareRules(rule.cssRules),
+      };
+    }
+    return { text: rule.cssText };
+  });
+}
+
 function usedRules(rules, used) {
   let css = "";
   for (const rule of rules) {
-    if (rule.type === CSSRULE_STYLE) {
-      const selectors = usedSelectors(rule.selectorText, used);
+    if (rule.selectors) {
+      const selectors = usedSelectors(rule.selectors, used);
       if (selectors) {
-        css += `${selectors}{${rule.style.cssText}}`;
+        css += `${selectors}{${rule.declarations}}`;
       }
-    } else if (rule.cssRules && rule.type !== CSSRULE_KEYFRAMES) {
-      const inner = usedRules(rule.cssRules, used);
+    } else if (rule.rules) {
+      const inner = usedRules(rule.rules, used);
       if (inner) {
-        css += `${rule.cssText.slice(0, rule.cssText.indexOf("{"))}{${inner}}`;
+        css += `${rule.prelude}{${inner}}`;
       }
     } else {
-      css += rule.cssText;
+      css += rule.text;
     }
   }
   return css;
@@ -121,10 +136,10 @@ function criticalCSS(links, used) {
       if (typeof text !== "string") {
         throw new Error(`Stylesheet ${href} was not sent`);
       }
-      sheet = parseStylesheet(text);
+      sheet = prepareRules(parseStylesheet(text).cssRules);
     }
     parsed.set(href, sheet);
-    const rules = usedRules(sheet.cssRules, used);
+    const rules = usedRules(sheet, used);
     if (rules) {
       css += media === "all" ? rules : `@media ${media}{${rules}}`;
     }
